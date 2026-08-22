@@ -51,4 +51,12 @@ class StorageMutationRequestTest {
         assertEquals(2, request.modeOrdinal());
         assertEquals(1, request.destinationOrdinal());
     }
+
+    @Test
+    void automationRuleRequestCarriesServerDerivedPageReference() {
+        AutomationRuleRequest request = new AutomationRuleRequest(4, 9L, 12L, 43L, 6, 2);
+
+        assertEquals(6, request.pageIndex());
+        assertEquals(2, request.actionOrdinal());
+    }
 }

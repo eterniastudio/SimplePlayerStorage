@@ -115,6 +115,7 @@
   "help.simpleplayerstorage.exact": "Shift + right: exact amount picker",
   "help.simpleplayerstorage.selection": "Ctrl + left: select variants for bulk take",
   "help.simpleplayerstorage.favorite": "Middle: toggle favorite",
+  "help.simpleplayerstorage.rules": "Alt L/R/M: allow / deny / hotbar refill",
   "help.simpleplayerstorage.deposit": "Carry item + click grid: deposit",
   "help.simpleplayerstorage.search": "Search: id:, mod:, tag:, count:, has:, sort:",
   "help.simpleplayerstorage.crafting": "Craft: 1 / S / M · destination C / I / S",
@@ -126,5 +127,9 @@
   "statistics.simpleplayerstorage.crafts": "Crafts: %s",
   "statistics.simpleplayerstorage.transactions": "Transactions: %s",
   "statistics.simpleplayerstorage.first": "First use: %s",
-  "statistics.simpleplayerstorage.last": "Last activity: %s"
+  "statistics.simpleplayerstorage.last": "Last activity: %s",
+  "message.simpleplayerstorage.rule_limit": "The server rule limit has been reached.",
+  "message.simpleplayerstorage.rule_allow_toggled": "Toggled exact allow rule for %s.",
+  "message.simpleplayerstorage.rule_deny_toggled": "Toggled exact deny rule for %s.",
+  "message.simpleplayerstorage.refill_toggled": "Toggled selected-hotbar refill for %s."
 }

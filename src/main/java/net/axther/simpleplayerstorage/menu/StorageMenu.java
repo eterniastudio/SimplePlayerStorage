@@ -55,6 +55,9 @@ import net.axther.simpleplayerstorage.automation.PickupMode;
 import net.axther.simpleplayerstorage.crafting.CraftBatchLimiter;
 import net.axther.simpleplayerstorage.crafting.CraftBatchMode;
 import net.axther.simpleplayerstorage.crafting.CraftDestination;
+import net.axther.simpleplayerstorage.network.AutomationRuleAction;
+import net.axther.simpleplayerstorage.rules.RuleAction;
+import net.axther.simpleplayerstorage.automation.AutomationRuleToggleService;
 
 public final class StorageMenu extends AbstractCraftingMenu {
     public static final int BUTTON_DEPOSIT_MAIN = 0;
@@ -483,6 +486,48 @@ public final class StorageMenu extends AbstractCraftingMenu {
             return false;
         }
         sendStatus(serverPlayer, true, "message.simpleplayerstorage.crafting_completed", completed, outputItems);
+        return true;
+    }
+
+    public boolean toggleAutomationRule(
+            ServerPlayer serverPlayer,
+            int pageIndex,
+            int actionOrdinal,
+            long expectedRevision,
+            long operationId) {
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision
+                || actionOrdinal < 0
+                || actionOrdinal >= AutomationRuleAction.values().length) {
+            refreshPage();
+            return false;
+        }
+        Optional<StoredVariantKey> selected = pageKey(pageIndex);
+        if (selected.isEmpty()) {
+            return false;
+        }
+        StoredVariantKey key = selected.get();
+        AutomationRuleAction action = AutomationRuleAction.values()[actionOrdinal];
+        boolean changed = database.mutate(serverPlayer.getUUID(), data -> switch (action) {
+            case TOGGLE_ALLOW_EXACT -> AutomationRuleToggleService.toggleDeposit(
+                    data, key, RuleAction.ALLOW, ServerConfigManager.get().maximumDepositRulesPerPlayer(), operationId);
+            case TOGGLE_DENY_EXACT -> AutomationRuleToggleService.toggleDeposit(
+                    data, key, RuleAction.DENY, ServerConfigManager.get().maximumDepositRulesPerPlayer(), operationId);
+            case TOGGLE_HOTBAR_REFILL -> AutomationRuleToggleService.toggleRefill(
+                    data, key, playerInventory.getSelectedSlot(), ServerConfigManager.get().maximumRefillRulesPerPlayer());
+        });
+        refreshPage();
+        if (!changed) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.rule_limit");
+            return false;
+        }
+        sendStatus(serverPlayer, true, switch (action) {
+            case TOGGLE_ALLOW_EXACT -> "message.simpleplayerstorage.rule_allow_toggled";
+            case TOGGLE_DENY_EXACT -> "message.simpleplayerstorage.rule_deny_toggled";
+            case TOGGLE_HOTBAR_REFILL -> "message.simpleplayerstorage.refill_toggled";
+        }, key.prototype().getHoverName());
         return true;
     }
 

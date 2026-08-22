@@ -31,6 +31,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(ExactWithdrawalRequest.TYPE, ExactWithdrawalRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(BulkWithdrawalRequest.TYPE, BulkWithdrawalRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CraftBatchRequest.TYPE, CraftBatchRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(AutomationRuleRequest.TYPE, AutomationRuleRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -131,6 +132,21 @@ public final class StorageNetworking {
                 }
             } else {
                 logRejected(player, "batch craft for an invalid storage session");
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(AutomationRuleRequest.TYPE, (request, context) -> {
+            ServerPlayer player = context.player();
+            if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
+                if (!menu.toggleAutomationRule(
+                        player,
+                        request.pageIndex(),
+                        request.actionOrdinal(),
+                        request.expectedRevision(),
+                        request.operationId())) {
+                    logRejected(player, "invalid, duplicate, stale, or over-limit automation rule toggle");
+                }
+            } else {
+                logRejected(player, "automation rule toggle for an invalid storage session");
             }
         });
     }

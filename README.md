@@ -44,6 +44,8 @@ Both limits apply independently. Matching items can still enter when the variant
 | Shift-click a player inventory slot | Deposit that slot |
 | Ctrl+Shift-click a player slot | Deposit all exact matches from main inventory and hotbar |
 | Middle-click stored entry | Toggle favorite |
+| Alt + left/right stored entry | Toggle exact allow/deny deposit rule |
+| Alt + middle stored entry | Toggle selected-hotbar refill template |
 | Mouse wheel or drag scrollbar | Scroll the virtual grid |
 
 **Deposit Inventory** moves the main 27 slots. Shift-click includes the hotbar. A server can configure normal clicks to include the hotbar too. Armor, offhand, crafting, and upgrade slots are excluded from bulk deposit.
@@ -69,7 +71,7 @@ The left rail changes rows, sorting, direction, and favorite filtering. The gear
 
 Deposit rules support exact variants, identifiers, tags, namespaces, names/tooltips, component traits, favorites, and existing variants. Rules have allow/deny actions, priority, enable state, and stop-processing behavior; explicit denies win. Automatic pickup can be off, existing variants only, rule matches only, or all eligible items, and routes only the storage-accepted portion.
 
-Hotbar refill is off by default and server controlled. Saved slot templates support exact item/components or tags, thresholds, targets, cooldowns, and recursion protection. Armor, crafting, upgrade, arbitrary container, and unknown mod equipment slots are excluded.
+Hotbar refill is off by default and server controlled. Alt + middle-click a stored entry to bind/unbind it to the currently selected hotbar slot (target one full stack, refill at eight or fewer). The saved rule model also supports item/tag selectors, custom thresholds, targets, cooldowns, and recursion protection. Armor, crafting, upgrade, arbitrary container, and unknown mod equipment slots are excluded.
 
 ## Upgrades and recipes
 

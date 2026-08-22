@@ -24,6 +24,8 @@ import net.axther.simpleplayerstorage.network.BulkWithdrawalRequest;
 import net.axther.simpleplayerstorage.network.CraftBatchRequest;
 import net.axther.simpleplayerstorage.crafting.CraftBatchMode;
 import net.axther.simpleplayerstorage.crafting.CraftDestination;
+import net.axther.simpleplayerstorage.network.AutomationRuleAction;
+import net.axther.simpleplayerstorage.network.AutomationRuleRequest;
 import net.axther.simpleplayerstorage.network.StorageAction;
 import net.axther.simpleplayerstorage.network.StorageActionRequest;
 import net.axther.simpleplayerstorage.network.StorageQueryRequest;
@@ -717,6 +719,15 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             return true;
         }
         if (index >= 0 && index < menu.page().entries().size()) {
+            if (event.hasAltDown() && event.button() >= 0 && event.button() <= 2) {
+                AutomationRuleAction ruleAction = switch (event.button()) {
+                    case 0 -> AutomationRuleAction.TOGGLE_ALLOW_EXACT;
+                    case 1 -> AutomationRuleAction.TOGGLE_DENY_EXACT;
+                    default -> AutomationRuleAction.TOGGLE_HOTBAR_REFILL;
+                };
+                sendAutomationRule(ruleAction, index);
+                return true;
+            }
             if (event.button() == 0 && event.hasControlDownWithQuirk()) {
                 if (!selectedPageIndices.add(index)) {
                     selectedPageIndices.remove(index);
@@ -789,6 +800,18 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private void sendMenuAction(StorageAction action, int pageIndex) {
         if (ClientPlayNetworking.canSend(StorageActionRequest.TYPE)) {
             ClientPlayNetworking.send(new StorageActionRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    nextOperationId(),
+                    pageIndex,
+                    action.ordinal()));
+        }
+    }
+
+    private void sendAutomationRule(AutomationRuleAction action, int pageIndex) {
+        if (ClientPlayNetworking.canSend(AutomationRuleRequest.TYPE)) {
+            ClientPlayNetworking.send(new AutomationRuleRequest(
                     menu.containerId,
                     menu.sessionNonce(),
                     menu.page().revision(),
@@ -882,7 +905,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             "help.simpleplayerstorage.withdraw",
             "help.simpleplayerstorage.exact",
             "help.simpleplayerstorage.selection",
-            "help.simpleplayerstorage.favorite",
+            "help.simpleplayerstorage.rules",
             "help.simpleplayerstorage.deposit",
             "help.simpleplayerstorage.search",
             "help.simpleplayerstorage.crafting",
