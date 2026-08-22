@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["CGC", "GEG", "CGC"],
+  "key": {
+    "C": "minecraft:comparator",
+    "G": "minecraft:gold_ingot",
+    "E": "minecraft:ender_chest"
+  },
+  "result": { "id": "simpleplayerstorage:gold_storage_upgrade" }
+}

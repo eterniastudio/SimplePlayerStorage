@@ -1,0 +1,603 @@
+package net.axther.simpleplayerstorage.client;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
+import net.axther.simpleplayerstorage.menu.StorageMenu;
+import net.axther.simpleplayerstorage.network.FavoriteToggleRequest;
+import net.axther.simpleplayerstorage.network.StorageAction;
+import net.axther.simpleplayerstorage.network.StorageActionRequest;
+import net.axther.simpleplayerstorage.network.StorageQueryRequest;
+import net.axther.simpleplayerstorage.storage.CompactCountFormatter;
+import net.axther.simpleplayerstorage.storage.StoragePage;
+import net.axther.simpleplayerstorage.storage.StoragePageEntry;
+import net.axther.simpleplayerstorage.storage.StorageSortMode;
+
+public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
+    private static final int GRID_X = 28;
+    private static final int GRID_Y = 34;
+    private static final int COLUMNS = 12;
+    private static final int CELL = 18;
+    private static String rememberedSearch = "";
+
+    private EditBox searchBox;
+    private Button sortButton;
+    private Button directionButton;
+    private Button applyButton;
+    private final List<Button> optionButtons = new ArrayList<>();
+    private final java.util.Map<net.axther.simpleplayerstorage.storage.StoredVariantKey, ItemStack> prototypes =
+            new java.util.HashMap<>();
+    private StorageSortMode sortMode = ClientConfigManager.get().sortMode();
+    private boolean ascending = ClientConfigManager.get().sortAscending();
+    private boolean favoritesOnly;
+    private boolean prioritizeFavorites = ClientConfigManager.get().favoritePrioritization();
+    private int visibleRows = ClientConfigManager.get().defaultVisibleRows();
+    private int queryDebounceTicks = -1;
+    private Component statusMessage = Component.empty();
+    private int statusTicks;
+    private boolean optionsOpen;
+    private boolean draggingScrollbar;
+
+    public StorageScreen(StorageMenu menu, Inventory inventory, Component title) {
+        super(menu, inventory, title, 304, 238);
+        titleLabelX = 8;
+        titleLabelY = 7;
+        inventoryLabelX = 28;
+        inventoryLabelY = 128;
+    }
+
+    @Override
+    protected void init() {
+        super.init();
+        searchBox = new EditBox(
+                font,
+                leftPos + GRID_X,
+                topPos + 112,
+                COLUMNS * CELL,
+                16,
+                Component.translatable("screen.simpleplayerstorage.search"));
+        searchBox.setMaxLength(256);
+        searchBox.setHint(Component.translatable("screen.simpleplayerstorage.search"));
+        searchBox.setValue(ClientConfigManager.get().rememberSearch() ? rememberedSearch : "");
+        searchBox.setResponder(value -> {
+            rememberedSearch = value;
+            queryDebounceTicks = 4;
+        });
+        addRenderableWidget(searchBox);
+        if (ClientConfigManager.get().searchAutofocus()) {
+            setInitialFocus(searchBox);
+        }
+
+        addControlButton(8, 34, "−", "screen.simpleplayerstorage.rows_decrease", input -> {
+            visibleRows = Math.max(2, visibleRows - 1);
+            ClientConfigManager.update(config -> config.withVisibleRows(visibleRows));
+            sendQuery(0);
+        });
+        addControlButton(8, 52, "+", "screen.simpleplayerstorage.rows_increase", input -> {
+            visibleRows = Math.min(4, visibleRows + 1);
+            ClientConfigManager.update(config -> config.withVisibleRows(visibleRows));
+            sendQuery(0);
+        });
+        sortButton = addControlButton(8, 70, "S", "screen.simpleplayerstorage.sort.name", input -> {
+            sortMode = StorageSortMode.values()[(sortMode.ordinal() + 1) % StorageSortMode.values().length];
+            ClientConfigManager.update(config -> config.withSort(sortMode, ascending));
+            updateSortTooltip();
+            sendQuery(0);
+        });
+        directionButton = addControlButton(8, 88, "↕", "screen.simpleplayerstorage.sort.ascending", input -> {
+            ascending = !ascending;
+            ClientConfigManager.update(config -> config.withSort(sortMode, ascending));
+            updateSortTooltip();
+            sendQuery(0);
+        });
+        addControlButton(8, 106, "★", "screen.simpleplayerstorage.favorites_only", input -> {
+            favoritesOnly = !favoritesOnly;
+            sendQuery(0);
+        });
+        addControlButton(8, 122, "⚙", "screen.simpleplayerstorage.options", input -> toggleOptions());
+
+        createOptionButtons();
+
+        Button deposit = Button.builder(Component.translatable("screen.simpleplayerstorage.deposit_inventory"), input -> {
+                    sendMenuAction(
+                            minecraft.options.keyShift.isDown()
+                                    ? StorageAction.DEPOSIT_MAIN_AND_HOTBAR
+                                    : StorageAction.DEPOSIT_MAIN_INVENTORY,
+                            -1);
+                })
+                .bounds(leftPos + 112, topPos + 211, 92, 18)
+                .build();
+        deposit.setTooltip(Tooltip.create(Component.translatable("tooltip.simpleplayerstorage.deposit_inventory")));
+        addRenderableWidget(deposit);
+
+        addRenderableWidget(Button.builder(Component.translatable("screen.simpleplayerstorage.clear_crafting"), input -> {
+                    sendMenuAction(StorageAction.CLEAR_CRAFTING, -1);
+                })
+                .bounds(leftPos + 206, topPos + 193, 66, 18)
+                .build());
+        applyButton = Button.builder(Component.translatable("screen.simpleplayerstorage.apply_upgrade"), input -> {
+                    sendMenuAction(StorageAction.APPLY_UPGRADE, -1);
+                })
+                .bounds(leftPos + 240, topPos + 211, 34, 18)
+                .build();
+        addRenderableWidget(applyButton);
+        updateSortTooltip();
+        updateUpgradeState();
+        queryDebounceTicks = 1;
+    }
+
+    private void createOptionButtons() {
+        for (int index = 0; index < 5; index++) {
+            final int option = index;
+            Button button = Button.builder(Component.empty(), input -> toggleClientOption(option))
+                    .bounds(leftPos + GRID_X, topPos + GRID_Y + 1 + index * 15, COLUMNS * CELL, 14)
+                    .build();
+            button.visible = false;
+            optionButtons.add(addRenderableWidget(button));
+        }
+        updateOptionLabels();
+    }
+
+    private void toggleOptions() {
+        optionsOpen = !optionsOpen;
+        optionButtons.forEach(button -> button.visible = optionsOpen);
+    }
+
+    private void toggleClientOption(int option) {
+        ClientConfig current = ClientConfigManager.get();
+        ClientConfigManager.update(config -> switch (option) {
+            case 0 -> config.withOptions(
+                    !current.replaceVanillaInventory(),
+                    current.rememberSearch(),
+                    current.compactCountDisplay(),
+                    current.favoritePrioritization(),
+                    current.searchAutofocus());
+            case 1 -> config.withOptions(
+                    current.replaceVanillaInventory(),
+                    !current.rememberSearch(),
+                    current.compactCountDisplay(),
+                    current.favoritePrioritization(),
+                    current.searchAutofocus());
+            case 2 -> config.withOptions(
+                    current.replaceVanillaInventory(),
+                    current.rememberSearch(),
+                    !current.compactCountDisplay(),
+                    current.favoritePrioritization(),
+                    current.searchAutofocus());
+            case 3 -> config.withOptions(
+                    current.replaceVanillaInventory(),
+                    current.rememberSearch(),
+                    current.compactCountDisplay(),
+                    !current.favoritePrioritization(),
+                    current.searchAutofocus());
+            case 4 -> config.withOptions(
+                    current.replaceVanillaInventory(),
+                    current.rememberSearch(),
+                    current.compactCountDisplay(),
+                    current.favoritePrioritization(),
+                    !current.searchAutofocus());
+            default -> config;
+        });
+        prioritizeFavorites = ClientConfigManager.get().favoritePrioritization();
+        updateOptionLabels();
+        sendQuery(0);
+    }
+
+    private void updateOptionLabels() {
+        if (optionButtons.size() != 5) {
+            return;
+        }
+        ClientConfig config = ClientConfigManager.get();
+        optionButtons.get(0).setMessage(optionLabel("replace_inventory", config.replaceVanillaInventory()));
+        optionButtons.get(1).setMessage(optionLabel("remember_search", config.rememberSearch()));
+        optionButtons.get(2).setMessage(optionLabel("compact_counts", config.compactCountDisplay()));
+        optionButtons.get(3).setMessage(optionLabel("favorite_priority", config.favoritePrioritization()));
+        optionButtons.get(4).setMessage(optionLabel("search_autofocus", config.searchAutofocus()));
+    }
+
+    private Component optionLabel(String option, boolean enabled) {
+        return Component.translatable(
+                "option.simpleplayerstorage." + option,
+                Component.translatable(enabled
+                        ? "option.simpleplayerstorage.on"
+                        : "option.simpleplayerstorage.off"));
+    }
+
+    private Button addControlButton(
+            int x,
+            int y,
+            String label,
+            String tooltipKey,
+            Button.OnPress onPress) {
+        Button button = Button.builder(Component.literal(label), onPress)
+                .bounds(leftPos + x, topPos + y, 16, 16)
+                .build();
+        button.setTooltip(Tooltip.create(Component.translatable(tooltipKey)));
+        return addRenderableWidget(button);
+    }
+
+    private void updateSortTooltip() {
+        if (sortButton == null) {
+            return;
+        }
+        String modeKey = "screen.simpleplayerstorage.sort." + sortMode.name().toLowerCase(java.util.Locale.ROOT);
+        String directionKey = ascending
+                ? "screen.simpleplayerstorage.sort.ascending"
+                : "screen.simpleplayerstorage.sort.descending";
+        sortButton.setTooltip(Tooltip.create(Component.translatable(
+                "tooltip.simpleplayerstorage.sort",
+                Component.translatable(modeKey),
+                Component.translatable(directionKey))));
+        if (directionButton != null) {
+            directionButton.setTooltip(Tooltip.create(Component.translatable(directionKey)));
+        }
+    }
+
+    @Override
+    protected void containerTick() {
+        super.containerTick();
+        if (queryDebounceTicks >= 0 && --queryDebounceTicks == 0) {
+            sendQuery(0);
+            queryDebounceTicks = -1;
+        }
+        if (statusTicks > 0) {
+            statusTicks--;
+        }
+    }
+
+    public void acceptPage(StoragePage page) {
+        menu.updateClientPage(page);
+        updateUpgradeState();
+    }
+
+    public void acceptStatus(Component message) {
+        statusMessage = message;
+        statusTicks = 80;
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        extractBackground(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        extractVirtualGrid(graphics, mouseX, mouseY);
+        extractCapacity(graphics);
+        extractTooltip(graphics, mouseX, mouseY);
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xFF1D1D21);
+        graphics.fill(leftPos + 3, topPos + 3, leftPos + imageWidth - 3, topPos + imageHeight - 3, 0xFFC6C6C6);
+        graphics.fill(leftPos + 5, topPos + 5, leftPos + imageWidth - 5, topPos + imageHeight - 5, 0xFF8B8B8B);
+        graphics.fill(leftPos + 6, topPos + 6, leftPos + imageWidth - 6, topPos + imageHeight - 6, 0xFFC6C6C6);
+
+        for (int row = 0; row < visibleRows; row++) {
+            for (int column = 0; column < COLUMNS; column++) {
+                int x = leftPos + GRID_X + column * CELL;
+                int y = topPos + GRID_Y + row * CELL;
+                graphics.fill(x, y, x + 18, y + 18, 0xFF373737);
+                graphics.fill(x + 1, y + 1, x + 17, y + 17, 0xFF8B8B8B);
+            }
+        }
+        graphics.fill(leftPos + 248, topPos + GRID_Y, leftPos + 254, topPos + GRID_Y + visibleRows * CELL, 0xFF4A4A4A);
+        int track = visibleRows * CELL;
+        int total = Math.max(1, menu.page().totalMatches());
+        int thumbHeight = Math.max(8, track * Math.min(menu.page().pageSize(), total) / total);
+        int maxOffset = Math.max(1, total - menu.page().pageSize());
+        int thumbY = (track - thumbHeight) * menu.page().offset() / maxOffset;
+        graphics.fill(
+                leftPos + 249,
+                topPos + GRID_Y + thumbY,
+                leftPos + 253,
+                topPos + GRID_Y + thumbY + thumbHeight,
+                0xFFE0E0E0);
+        for (Slot slot : menu.slots) {
+            if (!slot.isActive()) {
+                continue;
+            }
+            int x = leftPos + slot.x;
+            int y = topPos + slot.y;
+            graphics.fill(x, y, x + 18, y + 18, 0xFF373737);
+            graphics.fill(x + 1, y + 1, x + 17, y + 17, 0xFF8B8B8B);
+        }
+        if (optionsOpen) {
+            graphics.fill(
+                    leftPos + GRID_X,
+                    topPos + GRID_Y,
+                    leftPos + GRID_X + COLUMNS * CELL,
+                    topPos + GRID_Y + 76,
+                    0xEE2B2B2F);
+        }
+    }
+
+    private void extractVirtualGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        if (optionsOpen) {
+            return;
+        }
+        List<StoragePageEntry> entries = menu.page().entries();
+        int limit = Math.min(entries.size(), COLUMNS * visibleRows);
+        for (int index = 0; index < limit; index++) {
+            StoragePageEntry entry = entries.get(index);
+            int x = leftPos + GRID_X + index % COLUMNS * CELL;
+            int y = topPos + GRID_Y + index / COLUMNS * CELL;
+            boolean hovered = mouseX >= x && mouseX < x + CELL && mouseY >= y && mouseY < y + CELL;
+            if (entry.favorite()) {
+                graphics.outline(x, y, 18, 18, 0xFFFFD84D);
+            }
+            if (hovered) {
+                graphics.fill(x + 1, y + 1, x + 17, y + 17, 0x55FFFFFF);
+            }
+            ItemStack prototype = prototypes.computeIfAbsent(entry.key(), key -> key.prototype());
+            graphics.item(prototype, x + 1, y + 1);
+            String count = ClientConfigManager.get().compactCountDisplay()
+                    ? CompactCountFormatter.format(entry.quantity())
+                    : Long.toString(entry.quantity());
+            graphics.itemDecorations(font, prototype, x + 1, y + 1, count);
+
+            if (hovered) {
+                List<Component> tooltip = new ArrayList<>(getTooltipFromContainerItem(prototype));
+                tooltip.add(Component.translatable("tooltip.simpleplayerstorage.exact_count", entry.quantity()));
+                if (entry.favorite()) {
+                    tooltip.add(Component.translatable("tooltip.simpleplayerstorage.favorite"));
+                }
+                graphics.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
+            }
+        }
+    }
+
+    private void extractCapacity(GuiGraphicsExtractor graphics) {
+        StoragePage page = menu.page();
+        graphics.text(
+                font,
+                Component.translatable("screen.simpleplayerstorage.tier", tierName(page)),
+                leftPos + 112,
+                topPos + 7,
+                0xFF303030,
+                false);
+        graphics.text(
+                font,
+                Component.translatable(
+                        "screen.simpleplayerstorage.variants", page.occupiedVariants(), page.variantCapacity()),
+                leftPos + 8,
+                topPos + 19,
+                capacityColor(page.occupiedVariants(), page.variantCapacity()),
+                false);
+        graphics.text(
+                font,
+                Component.translatable("screen.simpleplayerstorage.items", page.totalItems(), page.itemCapacity()),
+                leftPos + 151,
+                topPos + 19,
+                capacityColor(page.totalItems(), page.itemCapacity()),
+                false);
+        int barWidth = 72;
+        int usedWidth = (int) Math.min(barWidth, barWidth * page.totalItems() / Math.max(1, page.itemCapacity()));
+        graphics.fill(leftPos + 224, topPos + 27, leftPos + 224 + barWidth, topPos + 31, 0xFF3A3A3A);
+        graphics.fill(leftPos + 224, topPos + 27, leftPos + 224 + usedWidth, topPos + 31, 0xFF4FAF62);
+        if (statusTicks > 0) {
+            graphics.centeredText(font, statusMessage, leftPos + imageWidth / 2, topPos + 231, 0xFFFFFFFF);
+        }
+        Component upgradePreview = page.tier().next()
+                .<Component>map(next -> Component.translatable(
+                        "screen.simpleplayerstorage.upgrade_preview",
+                        tierName(page),
+                        Component.translatable("tier.simpleplayerstorage." + next.name().toLowerCase(java.util.Locale.ROOT))))
+                .orElseGet(() -> Component.translatable("screen.simpleplayerstorage.maximum_tier"));
+        graphics.text(font, upgradePreview, leftPos + 206, topPos + 130, 0xFF303030, false);
+    }
+
+    private Component tierName(StoragePage page) {
+        return Component.translatable("tier.simpleplayerstorage." + page.tier().name().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private void updateUpgradeState() {
+        if (applyButton == null) {
+            return;
+        }
+        java.util.Optional<net.axther.simpleplayerstorage.storage.StorageTier> next = menu.page().tier().next();
+        applyButton.active = next.isPresent();
+        if (next.isEmpty()) {
+            applyButton.setTooltip(Tooltip.create(Component.translatable("screen.simpleplayerstorage.maximum_tier")));
+            return;
+        }
+        applyButton.setTooltip(Tooltip.create(Component.translatable(
+                "tooltip.simpleplayerstorage.upgrade_preview",
+                menu.page().variantCapacity(),
+                menu.page().itemCapacity(),
+                menu.page().nextVariantCapacity(),
+                menu.page().nextItemCapacity())));
+    }
+
+    private int capacityColor(long used, long capacity) {
+        if (used >= capacity) {
+            return 0xFFFF5555;
+        }
+        return used * 10 >= capacity * 9 ? 0xFFFFAA00 : 0xFF303030;
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (optionsOpen) {
+            return super.mouseClicked(event, doubleClick);
+        }
+        if (isOverScrollbar(event.x(), event.y()) && event.button() == 0) {
+            draggingScrollbar = true;
+            scrollTo(event.y());
+            return true;
+        }
+        int index = virtualIndex(event.x(), event.y());
+        if (index >= 0 && !menu.getCarried().isEmpty() && (event.button() == 0 || event.button() == 1)) {
+            sendMenuAction(event.button() == 0
+                    ? StorageAction.DEPOSIT_CURSOR_ALL
+                    : StorageAction.DEPOSIT_CURSOR_ONE, -1);
+            return true;
+        }
+        if (index >= 0 && index < menu.page().entries().size()) {
+            if (event.button() == 2) {
+                ClientPlayNetworking.send(new FavoriteToggleRequest(
+                        menu.containerId, menu.sessionNonce(), menu.page().revision(), index));
+                return true;
+            }
+            StorageAction action = actionFor(event);
+            if (action != null) {
+                sendMenuAction(action, index);
+                return true;
+            }
+        }
+        if (searchBox != null && searchBox.isMouseOver(event.x(), event.y()) && event.button() == 1) {
+            searchBox.setValue("");
+            return true;
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
+        if (draggingScrollbar && event.button() == 0) {
+            scrollTo(event.y());
+            return true;
+        }
+        return super.mouseDragged(event, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (draggingScrollbar && event.button() == 0) {
+            draggingScrollbar = false;
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
+    private boolean isOverScrollbar(double mouseX, double mouseY) {
+        return mouseX >= leftPos + 247
+                && mouseX < leftPos + 255
+                && mouseY >= topPos + GRID_Y
+                && mouseY < topPos + GRID_Y + visibleRows * CELL;
+    }
+
+    private void scrollTo(double mouseY) {
+        int maxOffset = Math.max(0, menu.page().totalMatches() - COLUMNS * visibleRows);
+        if (maxOffset == 0) {
+            sendQuery(0);
+            return;
+        }
+        double trackPosition = (mouseY - topPos - GRID_Y) / (visibleRows * (double) CELL);
+        int rowOffset = (int) Math.round(Math.clamp(trackPosition, 0.0, 1.0) * maxOffset / COLUMNS);
+        sendQuery(Math.clamp(rowOffset * COLUMNS, 0, maxOffset));
+    }
+
+    private void sendMenuAction(StorageAction action, int pageIndex) {
+        if (ClientPlayNetworking.canSend(StorageActionRequest.TYPE)) {
+            ClientPlayNetworking.send(new StorageActionRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    pageIndex,
+                    action.ordinal()));
+        }
+    }
+
+    private StorageAction actionFor(MouseButtonEvent event) {
+        if (!menu.getCarried().isEmpty()) {
+            return event.button() == 0
+                    ? StorageAction.DEPOSIT_CURSOR_ALL
+                    : event.button() == 1 ? StorageAction.DEPOSIT_CURSOR_ONE : null;
+        }
+        boolean inventory = event.hasShiftDown();
+        if (event.hasControlDownWithQuirk()) {
+            return inventory ? StorageAction.WITHDRAW_ONE_TO_INVENTORY : StorageAction.WITHDRAW_ONE_TO_CURSOR;
+        }
+        if (event.button() == 0) {
+            return inventory ? StorageAction.WITHDRAW_STACK_TO_INVENTORY : StorageAction.WITHDRAW_STACK_TO_CURSOR;
+        }
+        if (event.button() == 1) {
+            return inventory ? StorageAction.WITHDRAW_HALF_TO_INVENTORY : StorageAction.WITHDRAW_HALF_TO_CURSOR;
+        }
+        return null;
+    }
+
+    @Override
+    protected void slotClicked(Slot slot, int slotId, int mouseButton, ContainerInput input) {
+        if (slot != null && input == ContainerInput.QUICK_MOVE && isControlDown()) {
+            ClientPlayNetworking.send(new StorageActionRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    slotId,
+                    StorageAction.DEPOSIT_ALL_MATCHING_FROM_SLOT.ordinal()));
+            return;
+        }
+        super.slotClicked(slot, slotId, mouseButton, input);
+    }
+
+    private boolean isControlDown() {
+        com.mojang.blaze3d.platform.Window window = minecraft.getWindow();
+        return com.mojang.blaze3d.platform.InputConstants.isKeyDown(
+                        window, com.mojang.blaze3d.platform.InputConstants.KEY_LCONTROL)
+                || com.mojang.blaze3d.platform.InputConstants.isKeyDown(
+                        window, com.mojang.blaze3d.platform.InputConstants.KEY_RCONTROL);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
+        int x = leftPos + GRID_X;
+        int y = topPos + GRID_Y;
+        if (mouseX >= x && mouseX < x + COLUMNS * CELL && mouseY >= y && mouseY < y + visibleRows * CELL) {
+            int maxOffset = Math.max(0, menu.page().totalMatches() - COLUMNS * visibleRows);
+            int offset = Math.clamp(menu.page().offset() + (vertical < 0 ? COLUMNS : -COLUMNS), 0, maxOffset);
+            sendQuery(offset);
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (event.isEscape() && searchBox != null && searchBox.isFocused()) {
+            searchBox.setFocused(false);
+            setFocused(null);
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    private int virtualIndex(double mouseX, double mouseY) {
+        int relativeX = (int) mouseX - leftPos - GRID_X;
+        int relativeY = (int) mouseY - topPos - GRID_Y;
+        if (relativeX < 0
+                || relativeY < 0
+                || relativeX >= COLUMNS * CELL
+                || relativeY >= visibleRows * CELL) {
+            return -1;
+        }
+        return relativeY / CELL * COLUMNS + relativeX / CELL;
+    }
+
+    private void sendQuery(int offset) {
+        if (ClientPlayNetworking.canSend(StorageQueryRequest.TYPE)) {
+            ClientPlayNetworking.send(new StorageQueryRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    searchBox == null ? "" : searchBox.getValue(),
+                    sortMode,
+                    ascending,
+                    favoritesOnly,
+                    prioritizeFavorites,
+                    offset,
+                    COLUMNS * visibleRows));
+        }
+    }
+}

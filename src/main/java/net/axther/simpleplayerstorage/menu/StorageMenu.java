@@ -1,0 +1,746 @@
+package net.axther.simpleplayerstorage.menu;
+
+import java.util.List;
+import java.util.Optional;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.NonNullList;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.ArmorSlot;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.inventory.RecipeBookType;
+import net.minecraft.world.inventory.ResultSlot;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.axther.simpleplayerstorage.content.StorageUpgradeItem;
+import net.axther.simpleplayerstorage.network.StorageOpenData;
+import net.axther.simpleplayerstorage.network.StoragePageResponse;
+import net.axther.simpleplayerstorage.network.StorageStatusResponse;
+import net.axther.simpleplayerstorage.storage.PlayerStorageData;
+import net.axther.simpleplayerstorage.storage.PlayerStorageDatabase;
+import net.axther.simpleplayerstorage.storage.StorageInsertResult;
+import net.axther.simpleplayerstorage.storage.StorageExtractResult;
+import net.axther.simpleplayerstorage.storage.StoragePage;
+import net.axther.simpleplayerstorage.storage.StorageQuery;
+import net.axther.simpleplayerstorage.storage.StorageQueryService;
+import net.axther.simpleplayerstorage.storage.StorageSearchMetadata;
+import net.axther.simpleplayerstorage.storage.StorageSortMode;
+import net.axther.simpleplayerstorage.storage.StorageUpgradeResult;
+import net.axther.simpleplayerstorage.storage.StoredVariantKey;
+import net.axther.simpleplayerstorage.network.StorageAction;
+import net.axther.simpleplayerstorage.network.StoragePageLimiter;
+import net.axther.simpleplayerstorage.config.ServerConfigManager;
+import net.axther.simpleplayerstorage.storage.StorageCapacity;
+
+public final class StorageMenu extends AbstractCraftingMenu {
+    public static final int BUTTON_DEPOSIT_MAIN = 0;
+    public static final int BUTTON_DEPOSIT_ALL = 1;
+    public static final int BUTTON_CLEAR_CRAFTING = 2;
+    public static final int BUTTON_APPLY_UPGRADE = 3;
+
+    private static final int RESULT_SLOT = 0;
+    private static final int CRAFT_START = 1;
+    private static final int CRAFT_END = 10;
+    private static final int ARMOR_START = 10;
+    private static final int ARMOR_END = 14;
+    private static final int PLAYER_START = 14;
+    private static final int PLAYER_END = 50;
+    private static final int OFFHAND_SLOT = 50;
+    private static final int UPGRADE_SLOT = 51;
+
+    private final Player player;
+    private final Inventory playerInventory;
+    private final SimpleContainer upgradeInventory = new SimpleContainer(1);
+    private final long sessionNonce;
+    private final PlayerStorageData serverStorage;
+    private final PlayerStorageDatabase database;
+    private StoragePage page;
+    private StorageQuery query = new StorageQuery("", StorageSortMode.NAME, true, false, true, 0, 48);
+    private StorageSearchMetadata searchMetadata;
+    private long lastQueryNanos;
+
+    public StorageMenu(int containerId, Inventory inventory, StorageOpenData data) {
+        this(containerId, inventory, data.sessionNonce(), data.page(), null, null);
+    }
+
+    public StorageMenu(
+            int containerId,
+            Inventory inventory,
+            long sessionNonce,
+            StoragePage initialPage,
+            PlayerStorageData serverStorage,
+            PlayerStorageDatabase database) {
+        super(ModMenus.STORAGE, containerId, 3, 3);
+        this.player = inventory.player;
+        this.playerInventory = inventory;
+        this.sessionNonce = sessionNonce;
+        this.page = initialPage;
+        this.serverStorage = serverStorage;
+        this.database = database;
+
+        addSlot(new RefillResultSlot(player, 265, 157));
+        addCraftingGridSlots(207, 139);
+        addArmorSlots(inventory);
+        addStandardInventorySlots(inventory, 28, 139);
+        addSlot(new Slot(inventory, Inventory.SLOT_OFFHAND, 8, 211) {
+            @Override
+            public net.minecraft.resources.Identifier getNoItemIcon() {
+                return InventoryMenu.EMPTY_ARMOR_SLOT_SHIELD;
+            }
+        });
+        addSlot(new UpgradeSlot(this, upgradeInventory, 0, 276, 211));
+
+        if (player instanceof ServerPlayer serverPlayer) {
+            this.searchMetadata = new ServerStorageSearchMetadata(serverPlayer);
+        }
+    }
+
+    public static StoragePage initialPage(PlayerStorageData storage, ServerPlayer player) {
+        StorageCapacity capacity = ServerConfigManager.get().capacity(storage.tier());
+        StorageCapacity nextCapacity = storage.tier().next()
+                .map(ServerConfigManager.get()::capacity)
+                .orElse(new StorageCapacity(0, 0));
+        StoragePage page = StorageQueryService.query(
+                storage,
+                new StorageQuery("", StorageSortMode.NAME, true, false, true, 0, 48),
+                new ServerStorageSearchMetadata(player),
+                ServerConfigManager.get().maximumSearchLength(),
+                capacity,
+                nextCapacity);
+        return StoragePageLimiter.limit(
+                page, player.registryAccess(), ServerConfigManager.get().maximumSerializedVariantBytes());
+    }
+
+    private void addArmorSlots(Inventory inventory) {
+        EquipmentSlot[] slots = {
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
+        };
+        net.minecraft.resources.Identifier[] icons = {
+            InventoryMenu.EMPTY_ARMOR_SLOT_HELMET,
+            InventoryMenu.EMPTY_ARMOR_SLOT_CHESTPLATE,
+            InventoryMenu.EMPTY_ARMOR_SLOT_LEGGINGS,
+            InventoryMenu.EMPTY_ARMOR_SLOT_BOOTS
+        };
+        for (int index = 0; index < slots.length; index++) {
+            addSlot(new ArmorSlot(inventory, player, slots[index], 39 - index, 8, 139 + index * 18, icons[index]));
+        }
+    }
+
+    public long sessionNonce() {
+        return sessionNonce;
+    }
+
+    public StoragePage page() {
+        return page;
+    }
+
+    public StorageQuery query() {
+        return query;
+    }
+
+    public void updateClientPage(StoragePage newPage) {
+        this.page = newPage;
+    }
+
+    public boolean validates(int requestedContainerId, long requestedNonce) {
+        return containerId == requestedContainerId && sessionNonce == requestedNonce;
+    }
+
+    public boolean revisionMatches(long expectedRevision) {
+        return serverStorage != null && serverStorage.revision() == expectedRevision;
+    }
+
+    public void applyQuery(StorageQuery requestedQuery) {
+        if (serverStorage == null || searchMetadata == null) {
+            return;
+        }
+        query = requestedQuery;
+        refreshPage();
+    }
+
+    public boolean allowQueryNow(long nowNanos) {
+        if (nowNanos - lastQueryNanos < 50_000_000L) {
+            return false;
+        }
+        lastQueryNanos = nowNanos;
+        return true;
+    }
+
+    public boolean performAction(ServerPlayer serverPlayer, StorageAction action, int pageIndex, long expectedRevision) {
+        if (action == null || serverStorage == null || database == null || serverStorage.revision() != expectedRevision) {
+            refreshPage();
+            return false;
+        }
+        return switch (action) {
+            case DEPOSIT_CURSOR_ALL -> depositCursor(serverPlayer, false);
+            case DEPOSIT_CURSOR_ONE -> depositCursor(serverPlayer, true);
+            case WITHDRAW_STACK_TO_CURSOR -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.STACK, false);
+            case WITHDRAW_HALF_TO_CURSOR -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.HALF, false);
+            case WITHDRAW_ONE_TO_CURSOR -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.ONE, false);
+            case WITHDRAW_STACK_TO_INVENTORY -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.STACK, true);
+            case WITHDRAW_HALF_TO_INVENTORY -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.HALF, true);
+            case WITHDRAW_ONE_TO_INVENTORY -> withdraw(serverPlayer, pageIndex, WithdrawalAmount.ONE, true);
+            case DEPOSIT_MAIN_INVENTORY -> {
+                depositInventory(
+                        serverPlayer, ServerConfigManager.get().depositAllIncludesHotbarByDefault());
+                yield true;
+            }
+            case DEPOSIT_MAIN_AND_HOTBAR -> {
+                depositInventory(serverPlayer, true);
+                yield true;
+            }
+            case DEPOSIT_ALL_MATCHING_FROM_SLOT -> depositMatching(serverPlayer, pageIndex);
+            case APPLY_UPGRADE -> clickMenuButton(serverPlayer, BUTTON_APPLY_UPGRADE);
+            case CLEAR_CRAFTING -> clickMenuButton(serverPlayer, BUTTON_CLEAR_CRAFTING);
+        };
+    }
+
+    public boolean toggleFavorite(ServerPlayer serverPlayer, int pageIndex, long expectedRevision) {
+        if (!ServerConfigManager.get().enableFavorites()) {
+            return false;
+        }
+        if (serverStorage == null || database == null || serverStorage.revision() != expectedRevision) {
+            refreshPage();
+            return false;
+        }
+        Optional<StoredVariantKey> key = pageKey(pageIndex);
+        if (key.isEmpty()) {
+            refreshPage();
+            return false;
+        }
+        database.mutate(serverPlayer.getUUID(), data -> data.toggleFavorite(key.get()));
+        refreshPage();
+        return true;
+    }
+
+    private boolean depositCursor(ServerPlayer player, boolean oneOnly) {
+        ItemStack carried = getCarried();
+        if (carried.isEmpty()) {
+            return false;
+        }
+        if (!isAllowedSource(player, carried)) {
+            return false;
+        }
+        int requested = oneOnly ? 1 : carried.getCount();
+        StorageInsertResult result = database.mutate(
+                player.getUUID(), data -> data.insert(carried.copyWithCount(requested), capacity()));
+        if (result.inserted() <= 0) {
+            sendCapacityStatus(player, result);
+            return false;
+        }
+        carried.shrink(Math.toIntExact(result.inserted()));
+        setCarried(carried.isEmpty() ? ItemStack.EMPTY : carried);
+        player.playSound(SoundEvents.BUNDLE_INSERT, 0.6F, 1.0F);
+        refreshPage();
+        return true;
+    }
+
+    private boolean withdraw(
+            ServerPlayer player, int pageIndex, WithdrawalAmount amount, boolean directlyToInventory) {
+        Optional<StoredVariantKey> optionalKey = pageKey(pageIndex);
+        if (optionalKey.isEmpty()) {
+            refreshPage();
+            return false;
+        }
+        StoredVariantKey key = optionalKey.get();
+        long available = serverStorage.quantityOf(key);
+        int stackLimit = key.prototype().getMaxStackSize();
+        long desired = switch (amount) {
+            case STACK -> stackLimit;
+            case HALF -> (Math.min(available, stackLimit) + 1) / 2;
+            case ONE -> 1;
+        };
+        long accepted = directlyToInventory
+                ? inventorySpace(key.prototype())
+                : cursorSpace(key.prototype());
+        long requested = Math.min(desired, accepted);
+        if (requested <= 0) {
+            sendStatus(player, false, "message.simpleplayerstorage.destination_full");
+            return false;
+        }
+
+        StorageExtractResult result = database.mutate(player.getUUID(), data -> data.extract(key, requested));
+        if (result.extracted() <= 0) {
+            refreshPage();
+            return false;
+        }
+        if (directlyToInventory) {
+            ItemStack extracted = result.stack();
+            boolean inserted = playerInventory.add(extracted);
+            if (!inserted || !extracted.isEmpty()) {
+                database.mutate(player.getUUID(), data -> data.insert(extracted.copy(), capacity()));
+                refreshPage();
+                return false;
+            }
+        } else {
+            ItemStack carried = getCarried();
+            if (carried.isEmpty()) {
+                setCarried(result.stack());
+            } else {
+                carried.grow(Math.toIntExact(result.extracted()));
+                setCarried(carried);
+            }
+        }
+        player.playSound(SoundEvents.BUNDLE_REMOVE_ONE, 0.6F, 1.0F);
+        refreshPage();
+        return true;
+    }
+
+    private long cursorSpace(ItemStack prototype) {
+        ItemStack carried = getCarried();
+        if (carried.isEmpty()) {
+            return prototype.getMaxStackSize();
+        }
+        if (!ItemStack.isSameItemSameComponents(carried, prototype)) {
+            return 0;
+        }
+        return Math.max(0, carried.getMaxStackSize() - carried.getCount());
+    }
+
+    private long inventorySpace(ItemStack prototype) {
+        long space = 0;
+        for (int inventoryIndex = 0; inventoryIndex < 36; inventoryIndex++) {
+            ItemStack stack = playerInventory.getItem(inventoryIndex);
+            if (stack.isEmpty()) {
+                space += prototype.getMaxStackSize();
+            } else if (ItemStack.isSameItemSameComponents(stack, prototype)) {
+                space += Math.max(0, stack.getMaxStackSize() - stack.getCount());
+            }
+            if (space >= prototype.getMaxStackSize()) {
+                return prototype.getMaxStackSize();
+            }
+        }
+        return space;
+    }
+
+    private void sendCapacityStatus(ServerPlayer player, StorageInsertResult result) {
+        String key = switch (result.rejection()) {
+            case VARIANT_CAPACITY -> "message.simpleplayerstorage.variant_full";
+            case TOTAL_CAPACITY -> "message.simpleplayerstorage.item_full";
+            default -> "message.simpleplayerstorage.rejected";
+        };
+        sendStatus(player, false, key);
+    }
+
+    public void refreshPage() {
+        if (!(player instanceof ServerPlayer serverPlayer) || serverStorage == null || searchMetadata == null) {
+            return;
+        }
+        page = StorageQueryService.query(
+                serverStorage,
+                query,
+                searchMetadata,
+                ServerConfigManager.get().maximumSearchLength(),
+                capacity(),
+                serverStorage.tier().next()
+                        .map(ServerConfigManager.get()::capacity)
+                        .orElse(new StorageCapacity(0, 0)));
+        page = StoragePageLimiter.limit(
+                page,
+                serverPlayer.registryAccess(),
+                ServerConfigManager.get().maximumSerializedVariantBytes());
+        ServerPlayNetworking.send(serverPlayer, new StoragePageResponse(containerId, sessionNonce, page));
+    }
+
+    public Optional<net.axther.simpleplayerstorage.storage.StoredVariantKey> pageKey(int pageIndex) {
+        if (pageIndex < 0 || pageIndex >= page.entries().size()) {
+            return Optional.empty();
+        }
+        return Optional.of(page.entries().get(pageIndex).key());
+    }
+
+    @Override
+    public boolean clickMenuButton(Player clicker, int id) {
+        if (!(clicker instanceof ServerPlayer serverPlayer) || serverStorage == null || database == null) {
+            return false;
+        }
+        return switch (id) {
+            case BUTTON_DEPOSIT_MAIN -> {
+                depositInventory(
+                        serverPlayer, ServerConfigManager.get().depositAllIncludesHotbarByDefault());
+                yield true;
+            }
+            case BUTTON_DEPOSIT_ALL -> {
+                depositInventory(serverPlayer, true);
+                yield true;
+            }
+            case BUTTON_CLEAR_CRAFTING -> {
+                clearCrafting(serverPlayer);
+                yield true;
+            }
+            case BUTTON_APPLY_UPGRADE -> {
+                applyUpgrade(serverPlayer);
+                yield true;
+            }
+            default -> false;
+        };
+    }
+
+    private void depositInventory(ServerPlayer serverPlayer, boolean includeHotbar) {
+        int start = includeHotbar ? 0 : 9;
+        PlayerStorageData simulation = serverStorage.copy();
+        java.util.Map<Integer, Integer> planned = new java.util.LinkedHashMap<>();
+        for (int inventoryIndex = start; inventoryIndex < 36; inventoryIndex++) {
+            ItemStack source = playerInventory.getItem(inventoryIndex);
+            if (source.isEmpty()) {
+                continue;
+            }
+            if (!isAllowedSource(serverPlayer, source)) {
+                continue;
+            }
+            StorageInsertResult simulated = simulation.insert(source.copy(), capacity());
+            if (simulated.inserted() > 0) {
+                planned.put(inventoryIndex, Math.toIntExact(simulated.inserted()));
+            }
+        }
+
+        long deposited = 0;
+        java.util.Set<StoredVariantKey> variants = new java.util.HashSet<>();
+        for (java.util.Map.Entry<Integer, Integer> plan : planned.entrySet()) {
+            ItemStack source = playerInventory.getItem(plan.getKey());
+            if (source.isEmpty() || source.getCount() < plan.getValue()) {
+                continue;
+            }
+            StorageInsertResult committed = database.mutate(
+                    serverPlayer.getUUID(),
+                    data -> data.insert(source.copyWithCount(plan.getValue()), capacity()));
+            if (committed.inserted() != plan.getValue()) {
+                continue;
+            }
+            variants.add(StoredVariantKey.of(source));
+            source.shrink(plan.getValue());
+            deposited += plan.getValue();
+        }
+        playerInventory.setChanged();
+        if (deposited > 0) {
+            serverPlayer.playSound(SoundEvents.BUNDLE_INSERT, 0.6F, 1.0F);
+        }
+        refreshPage();
+        sendStatus(serverPlayer, deposited > 0, "message.simpleplayerstorage.deposited", deposited, variants.size());
+    }
+
+    private boolean depositMatching(ServerPlayer serverPlayer, int menuSlotIndex) {
+        if (menuSlotIndex < PLAYER_START || menuSlotIndex >= PLAYER_END) {
+            return false;
+        }
+        ItemStack selected = slots.get(menuSlotIndex).getItem();
+        if (selected.isEmpty() || !isAllowedSource(serverPlayer, selected)) {
+            return false;
+        }
+        StoredVariantKey selectedKey = StoredVariantKey.of(selected);
+        PlayerStorageData simulation = serverStorage.copy();
+        java.util.Map<Integer, Integer> planned = new java.util.LinkedHashMap<>();
+        for (int inventoryIndex = 0; inventoryIndex < 36; inventoryIndex++) {
+            ItemStack source = playerInventory.getItem(inventoryIndex);
+            if (source.isEmpty() || !StoredVariantKey.of(source).equals(selectedKey)) {
+                continue;
+            }
+            StorageInsertResult simulated = simulation.insert(source.copy(), capacity());
+            if (simulated.inserted() > 0) {
+                planned.put(inventoryIndex, Math.toIntExact(simulated.inserted()));
+            }
+        }
+        long deposited = 0;
+        for (java.util.Map.Entry<Integer, Integer> plan : planned.entrySet()) {
+            ItemStack source = playerInventory.getItem(plan.getKey());
+            if (source.isEmpty() || source.getCount() < plan.getValue()) {
+                continue;
+            }
+            StorageInsertResult committed = database.mutate(
+                    serverPlayer.getUUID(),
+                    data -> data.insert(source.copyWithCount(plan.getValue()), capacity()));
+            if (committed.inserted() == plan.getValue()) {
+                source.shrink(plan.getValue());
+                deposited += plan.getValue();
+            }
+        }
+        playerInventory.setChanged();
+        if (deposited > 0) {
+            serverPlayer.playSound(SoundEvents.BUNDLE_INSERT, 0.6F, 1.0F);
+        }
+        refreshPage();
+        sendStatus(serverPlayer, deposited > 0, "message.simpleplayerstorage.deposited", deposited, deposited > 0 ? 1 : 0);
+        return deposited > 0;
+    }
+
+    private void clearCrafting(ServerPlayer serverPlayer) {
+        long stored = 0;
+        for (int slot = 0; slot < craftSlots.getContainerSize(); slot++) {
+            ItemStack stack = craftSlots.getItem(slot);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (!isAllowedSource(serverPlayer, stack)) {
+                playerInventory.placeItemBackInInventory(stack);
+                craftSlots.setItem(slot, ItemStack.EMPTY);
+                continue;
+            }
+            StorageInsertResult result = database.mutate(
+                    serverPlayer.getUUID(), data -> data.insert(stack.copy(), capacity()));
+            if (result.inserted() > 0) {
+                stack.shrink(Math.toIntExact(result.inserted()));
+                stored += result.inserted();
+            }
+            if (!stack.isEmpty()) {
+                playerInventory.placeItemBackInInventory(stack);
+            }
+            craftSlots.setItem(slot, ItemStack.EMPTY);
+        }
+        slotsChanged(craftSlots);
+        refreshPage();
+        sendStatus(serverPlayer, true, "message.simpleplayerstorage.crafting_cleared", stored);
+    }
+
+    private void applyUpgrade(ServerPlayer serverPlayer) {
+        ItemStack stack = upgradeInventory.getItem(0);
+        if (!(stack.getItem() instanceof StorageUpgradeItem upgradeItem)) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.upgrade_missing");
+            return;
+        }
+        StorageUpgradeResult result = database.mutate(
+                serverPlayer.getUUID(), data -> data.upgradeTo(upgradeItem.targetTier()));
+        if (result.upgraded()) {
+            stack.shrink(1);
+            upgradeInventory.setChanged();
+            serverPlayer.playSound(SoundEvents.AMETHYST_BLOCK_CHIME, 0.8F, 1.15F);
+            refreshPage();
+            StorageCapacity upgradedCapacity = ServerConfigManager.get().capacity(result.currentTier());
+            sendStatus(
+                    serverPlayer,
+                    true,
+                    "message.simpleplayerstorage.upgrade_success",
+                    net.minecraft.network.chat.Component.translatable(
+                            "tier.simpleplayerstorage."
+                                    + result.currentTier().name().toLowerCase(java.util.Locale.ROOT)),
+                    upgradedCapacity.variants(),
+                    upgradedCapacity.items());
+        } else {
+            sendStatus(
+                    serverPlayer,
+                    false,
+                    "message.simpleplayerstorage.upgrade_required",
+                    net.minecraft.network.chat.Component.translatable(
+                            "tier.simpleplayerstorage."
+                                    + result.requiredTarget().name().toLowerCase(java.util.Locale.ROOT)));
+        }
+    }
+
+    private void sendStatus(ServerPlayer player, boolean success, String translationKey, Object... arguments) {
+        if (!success) {
+            player.playSound(SoundEvents.VILLAGER_NO, 0.5F, 1.25F);
+        }
+        ServerPlayNetworking.send(
+                player,
+                new StorageStatusResponse(
+                        containerId,
+                        sessionNonce,
+                        success,
+                        net.minecraft.network.chat.Component.translatable(translationKey, arguments)));
+    }
+
+    @Override
+    public void slotsChanged(Container container) {
+        if (!(player.level() instanceof ServerLevel level) || player.isRemoved()) {
+            return;
+        }
+        CraftingInput input = craftSlots.asCraftInput();
+        ItemStack output = ItemStack.EMPTY;
+        Optional<RecipeHolder<CraftingRecipe>> recipe =
+                level.getServer().getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level);
+        if (recipe.isPresent()
+                && resultSlots.setRecipeUsed((ServerPlayer) player, recipe.get())) {
+            ItemStack assembled = recipe.get().value().assemble(input);
+            if (assembled.isItemEnabled(level.enabledFeatures())) {
+                output = assembled;
+            }
+        }
+        resultSlots.setItem(0, output);
+        setRemoteSlot(RESULT_SLOT, output);
+        ((ServerPlayer) player)
+                .connection
+                .send(new ClientboundContainerSetSlotPacket(containerId, incrementStateId(), RESULT_SLOT, output));
+    }
+
+    @Override
+    public void removed(Player player) {
+        super.removed(player);
+        if (player instanceof ServerPlayer serverPlayer) {
+            clearCrafting(serverPlayer);
+            ItemStack upgrade = upgradeInventory.removeItemNoUpdate(0);
+            if (!upgrade.isEmpty()) {
+                playerInventory.placeItemBackInInventory(upgrade);
+            }
+        }
+    }
+
+    @Override
+    public ItemStack quickMoveStack(Player player, int slotIndex) {
+        Slot slot = slots.get(slotIndex);
+        if (!slot.hasItem()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack source = slot.getItem();
+        ItemStack original = source.copy();
+
+        if (slotIndex >= PLAYER_START && slotIndex < PLAYER_END && player instanceof ServerPlayer serverPlayer) {
+            if (!isAllowedSource(serverPlayer, source)) {
+                return ItemStack.EMPTY;
+            }
+            StorageInsertResult result = database.mutate(
+                    serverPlayer.getUUID(), data -> data.insert(source.copy(), capacity()));
+            if (result.inserted() <= 0) {
+                return ItemStack.EMPTY;
+            }
+            source.shrink(Math.toIntExact(result.inserted()));
+            slot.setChanged();
+            refreshPage();
+            return original;
+        }
+
+        if (!moveItemStackTo(source, PLAYER_START, PLAYER_END, false)) {
+            return ItemStack.EMPTY;
+        }
+        if (source.isEmpty()) {
+            slot.setByPlayer(ItemStack.EMPTY);
+        } else {
+            slot.setChanged();
+        }
+        slot.onTake(player, source);
+        return original;
+    }
+
+    @Override
+    public boolean stillValid(Player player) {
+        return !player.isRemoved();
+    }
+
+    @Override
+    public Slot getResultSlot() {
+        return slots.get(RESULT_SLOT);
+    }
+
+    @Override
+    public List<Slot> getInputGridSlots() {
+        return slots.subList(CRAFT_START, CRAFT_END);
+    }
+
+    @Override
+    public RecipeBookType getRecipeBookType() {
+        return RecipeBookType.CRAFTING;
+    }
+
+    @Override
+    protected Player owner() {
+        return player;
+    }
+
+    private StorageCapacity capacity() {
+        return ServerConfigManager.get().capacity(serverStorage == null ? page.tier() : serverStorage.tier());
+    }
+
+    private boolean isAllowedSource(ServerPlayer player, ItemStack stack) {
+        if (!ServerConfigManager.get().allowNestedContainers()
+                && (stack.has(DataComponents.CONTAINER) || stack.has(DataComponents.BUNDLE_CONTENTS))) {
+            sendStatus(player, false, "message.simpleplayerstorage.nested_disabled");
+            return false;
+        }
+        int size = StoragePageLimiter.encodedSize(
+                net.fabricmc.fabric.api.transfer.v1.item.ItemVariant.of(stack), player.registryAccess());
+        if (size > ServerConfigManager.get().maximumSerializedVariantBytes()) {
+            sendStatus(player, false, "message.simpleplayerstorage.variant_too_large", size);
+            return false;
+        }
+        return true;
+    }
+
+    private static final class ServerStorageSearchMetadata implements StorageSearchMetadata {
+        private final ServerPlayer player;
+        private final java.util.Map<StoredVariantKey, String> names = new java.util.HashMap<>();
+        private final java.util.Map<StoredVariantKey, List<String>> tooltips = new java.util.HashMap<>();
+        private final java.util.Map<StoredVariantKey, java.util.Set<String>> tags = new java.util.HashMap<>();
+
+        private ServerStorageSearchMetadata(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public String displayName(net.axther.simpleplayerstorage.storage.StoredVariantKey key) {
+            return names.computeIfAbsent(key, variant -> variant.prototype().getHoverName().getString());
+        }
+
+        @Override
+        public List<String> tooltipLines(net.axther.simpleplayerstorage.storage.StoredVariantKey key) {
+            return tooltips.computeIfAbsent(
+                    key,
+                    variant -> variant.prototype().getTooltipLines(
+                                    net.minecraft.world.item.Item.TooltipContext.of(player.level()),
+                                    player,
+                                    net.minecraft.world.item.TooltipFlag.NORMAL)
+                            .stream()
+                            .map(net.minecraft.network.chat.Component::getString)
+                            .toList());
+        }
+
+        @Override
+        public java.util.Set<String> tags(net.axther.simpleplayerstorage.storage.StoredVariantKey key) {
+            return tags.computeIfAbsent(
+                    key,
+                    variant -> variant.variant().typeHolder().tags()
+                            .map(tag -> tag.location().toString())
+                            .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+        }
+    }
+
+    private enum WithdrawalAmount {
+        STACK,
+        HALF,
+        ONE
+    }
+
+    private final class RefillResultSlot extends ResultSlot {
+        private RefillResultSlot(Player player, int x, int y) {
+            super(player, craftSlots, resultSlots, 0, x, y);
+        }
+
+        @Override
+        public void onTake(Player player, ItemStack crafted) {
+            List<StoredVariantKey> consumedVariants = new java.util.ArrayList<>(craftSlots.getContainerSize());
+            for (int index = 0; index < craftSlots.getContainerSize(); index++) {
+                ItemStack ingredient = craftSlots.getItem(index);
+                consumedVariants.add(ingredient.isEmpty() ? null : StoredVariantKey.of(ingredient));
+            }
+            super.onTake(player, crafted);
+            if (!(player instanceof ServerPlayer serverPlayer)
+                    || serverStorage == null
+                    || database == null
+                    || !ServerConfigManager.get().enableCraftingRefill()) {
+                return;
+            }
+            for (int index = 0; index < consumedVariants.size(); index++) {
+                StoredVariantKey key = consumedVariants.get(index);
+                if (key == null || !craftSlots.getItem(index).isEmpty()) {
+                    continue;
+                }
+                StorageExtractResult refill = database.mutate(
+                        serverPlayer.getUUID(), data -> data.extract(key, 1));
+                if (refill.extracted() == 1) {
+                    craftSlots.setItem(index, refill.stack());
+                }
+            }
+            refreshPage();
+        }
+    }
+}

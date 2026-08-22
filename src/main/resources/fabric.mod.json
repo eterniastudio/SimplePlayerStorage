@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "simpleplayerstorage",
   "version": "${version}",
-  "name": "SimplePlayerStorage",
-  "description": "A server management framework plugin.",
-  "authors": [],
+  "name": "Simple Player Storage",
+  "description": "A secure personal digital inventory with search, sorting, crafting, and permanent upgrades.",
+  "authors": ["Axther"],
   "contact": {},
   "license": "Apache-2.0",
   "icon": "assets/simpleplayerstorage/icon.png",
@@ -12,6 +12,9 @@
   "entrypoints": {
     "fabric-datagen": [
       "net.axther.simpleplayerstorage.client.SimpleplayerstorageDataGenerator"
+    ],
+    "fabric-gametest": [
+      "net.axther.simpleplayerstorage.gametest.StorageGameTests"
     ],
     "client": [
       "net.axther.simpleplayerstorage.client.SimpleplayerstorageClient"
@@ -30,6 +33,7 @@
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": "*",
-    "minecraft": "${minecraft_version}"
+    "minecraft": "${minecraft_version}",
+    "java": ">=25"
   }
 }
