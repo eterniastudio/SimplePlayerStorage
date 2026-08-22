@@ -96,5 +96,17 @@
   "screen.simpleplayerstorage.destination_cursor": "To cursor",
   "message.simpleplayerstorage.bulk_withdrawal": "Withdrew %s items from %s selected variants.",
   "screen.simpleplayerstorage.withdraw_selected": "Take (%s)",
-  "screen.simpleplayerstorage.clear_selection": "Clear selection"
+  "screen.simpleplayerstorage.clear_selection": "Clear selection",
+  "message.simpleplayerstorage.crafting_missing": "The crafting grid does not contain a complete recipe.",
+  "message.simpleplayerstorage.crafting_destination_full": "Crafting stopped because the output destination is full.",
+  "message.simpleplayerstorage.crafting_completed": "Completed %s crafts and moved %s output items.",
+  "screen.simpleplayerstorage.craft_one": "Craft one",
+  "screen.simpleplayerstorage.craft_stack": "Craft one output stack",
+  "screen.simpleplayerstorage.craft_maximum": "Craft maximum (server bounded)",
+  "screen.simpleplayerstorage.craft_destination_short.cursor": "C",
+  "screen.simpleplayerstorage.craft_destination_short.inventory": "I",
+  "screen.simpleplayerstorage.craft_destination_short.storage": "S",
+  "screen.simpleplayerstorage.craft_destination.cursor": "Output to cursor",
+  "screen.simpleplayerstorage.craft_destination.inventory": "Output to inventory",
+  "screen.simpleplayerstorage.craft_destination.storage": "Output to storage"
 }

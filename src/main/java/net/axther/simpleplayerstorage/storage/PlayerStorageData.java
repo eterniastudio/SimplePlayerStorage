@@ -316,6 +316,7 @@ public final class PlayerStorageData {
 
     public void recordCraftingOperation() {
         statistics = statistics.crafted(System.currentTimeMillis());
+        revision++;
     }
 
     public boolean setDepositRules(List<DepositRule> proposedRules, int maximumRules) {

@@ -43,4 +43,12 @@ class StorageMutationRequestTest {
         assertEquals(java.util.List.of(2, 5, 7), request.pageIndices());
         assertEquals(41L, request.operationId());
     }
+
+    @Test
+    void batchCraftRequestCarriesModeAndDestination() {
+        CraftBatchRequest request = new CraftBatchRequest(4, 9L, 12L, 42L, 2, 1);
+
+        assertEquals(2, request.modeOrdinal());
+        assertEquals(1, request.destinationOrdinal());
+    }
 }

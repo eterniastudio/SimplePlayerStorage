@@ -30,6 +30,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(PickupModeRequest.TYPE, PickupModeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ExactWithdrawalRequest.TYPE, ExactWithdrawalRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(BulkWithdrawalRequest.TYPE, BulkWithdrawalRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(CraftBatchRequest.TYPE, CraftBatchRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -115,6 +116,21 @@ public final class StorageNetworking {
                 }
             } else {
                 logRejected(player, "bulk withdrawal for an invalid storage session");
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(CraftBatchRequest.TYPE, (request, context) -> {
+            ServerPlayer player = context.player();
+            if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
+                if (!menu.performBatchCraft(
+                        player,
+                        request.modeOrdinal(),
+                        request.destinationOrdinal(),
+                        request.expectedRevision(),
+                        request.operationId())) {
+                    logRejected(player, "invalid, duplicate, stale, or inapplicable batch craft");
+                }
+            } else {
+                logRejected(player, "batch craft for an invalid storage session");
             }
         });
     }

@@ -21,6 +21,9 @@ import net.axther.simpleplayerstorage.menu.StorageMenu;
 import net.axther.simpleplayerstorage.network.FavoriteToggleRequest;
 import net.axther.simpleplayerstorage.network.ExactWithdrawalRequest;
 import net.axther.simpleplayerstorage.network.BulkWithdrawalRequest;
+import net.axther.simpleplayerstorage.network.CraftBatchRequest;
+import net.axther.simpleplayerstorage.crafting.CraftBatchMode;
+import net.axther.simpleplayerstorage.crafting.CraftDestination;
 import net.axther.simpleplayerstorage.network.StorageAction;
 import net.axther.simpleplayerstorage.network.StorageActionRequest;
 import net.axther.simpleplayerstorage.network.StorageQueryRequest;
@@ -65,6 +68,8 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private final Set<Integer> selectedPageIndices = new LinkedHashSet<>();
     private Button withdrawSelectedButton;
     private Button clearSelectionButton;
+    private CraftDestination craftDestination = CraftDestination.INVENTORY;
+    private Button craftDestinationButton;
 
     public StorageScreen(StorageMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, 304, 238);
@@ -81,7 +86,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                 font,
                 leftPos + GRID_X,
                 topPos + 112,
-                COLUMNS * CELL,
+                176,
                 16,
                 Component.translatable("screen.simpleplayerstorage.search"));
         searchBox.setMaxLength(256);
@@ -126,6 +131,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
 
         createOptionButtons();
         createExactWithdrawalWidgets();
+        createCraftingControls();
 
         Button deposit = Button.builder(Component.translatable("screen.simpleplayerstorage.deposit_inventory"), input -> {
                     sendMenuAction(
@@ -195,6 +201,50 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         });
         addExactButton(38, 67, 76, "Withdraw", this::submitExactWithdrawal);
         addExactButton(118, 67, 60, "Cancel", this::closeExactWithdrawal);
+    }
+
+    private void createCraftingControls() {
+        addCraftButton(206, "1", CraftBatchMode.ONE, "screen.simpleplayerstorage.craft_one");
+        addCraftButton(224, "S", CraftBatchMode.STACK, "screen.simpleplayerstorage.craft_stack");
+        addCraftButton(242, "M", CraftBatchMode.MAXIMUM, "screen.simpleplayerstorage.craft_maximum");
+        craftDestinationButton = Button.builder(Component.empty(), ignored -> {
+                    craftDestination = CraftDestination.values()[
+                            (craftDestination.ordinal() + 1) % CraftDestination.values().length];
+                    updateCraftDestination();
+                })
+                .bounds(leftPos + 260, topPos + 112, 36, 16)
+                .build();
+        addRenderableWidget(craftDestinationButton);
+        updateCraftDestination();
+    }
+
+    private void addCraftButton(int x, String label, CraftBatchMode mode, String tooltipKey) {
+        Button button = Button.builder(Component.literal(label), ignored -> sendBatchCraft(mode))
+                .bounds(leftPos + x, topPos + 112, 16, 16)
+                .build();
+        button.setTooltip(Tooltip.create(Component.translatable(tooltipKey)));
+        addRenderableWidget(button);
+    }
+
+    private void updateCraftDestination() {
+        craftDestinationButton.setMessage(Component.translatable(
+                "screen.simpleplayerstorage.craft_destination_short."
+                        + craftDestination.name().toLowerCase(java.util.Locale.ROOT)));
+        craftDestinationButton.setTooltip(Tooltip.create(Component.translatable(
+                "screen.simpleplayerstorage.craft_destination."
+                        + craftDestination.name().toLowerCase(java.util.Locale.ROOT))));
+    }
+
+    private void sendBatchCraft(CraftBatchMode mode) {
+        if (ClientPlayNetworking.canSend(CraftBatchRequest.TYPE)) {
+            ClientPlayNetworking.send(new CraftBatchRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    nextOperationId(),
+                    mode.ordinal(),
+                    craftDestination.ordinal()));
+        }
     }
 
     private Button addExactButton(int x, int y, int width, String label, Runnable action) {

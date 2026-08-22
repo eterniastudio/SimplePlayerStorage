@@ -52,6 +52,9 @@ import net.axther.simpleplayerstorage.transaction.MultiStackExtractionResult;
 import net.axther.simpleplayerstorage.transaction.MultiStackExtractionService;
 import net.axther.simpleplayerstorage.transaction.BulkSelectionValidator;
 import net.axther.simpleplayerstorage.automation.PickupMode;
+import net.axther.simpleplayerstorage.crafting.CraftBatchLimiter;
+import net.axther.simpleplayerstorage.crafting.CraftBatchMode;
+import net.axther.simpleplayerstorage.crafting.CraftDestination;
 
 public final class StorageMenu extends AbstractCraftingMenu {
     public static final int BUTTON_DEPOSIT_MAIN = 0;
@@ -423,6 +426,108 @@ public final class StorageMenu extends AbstractCraftingMenu {
         serverPlayer.playSound(SoundEvents.BUNDLE_REMOVE_ONE, 0.6F, 1.0F);
         sendStatus(serverPlayer, true, "message.simpleplayerstorage.bulk_withdrawal", moved, indices.size());
         return true;
+    }
+
+    public boolean performBatchCraft(
+            ServerPlayer serverPlayer,
+            int modeOrdinal,
+            int destinationOrdinal,
+            long expectedRevision,
+            long operationId) {
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision
+                || !ServerConfigManager.get().enableCraftingFromStorage()
+                || modeOrdinal < 0
+                || modeOrdinal >= CraftBatchMode.values().length
+                || destinationOrdinal < 0
+                || destinationOrdinal >= CraftDestination.values().length) {
+            refreshPage();
+            return false;
+        }
+        CraftBatchMode mode = CraftBatchMode.values()[modeOrdinal];
+        CraftDestination destination = CraftDestination.values()[destinationOrdinal];
+        ItemStack initialOutput = resultSlots.getItem(0);
+        if (initialOutput.isEmpty()) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.crafting_missing");
+            return false;
+        }
+        int craftsPerOutputStack = Math.max(1,
+                (initialOutput.getMaxStackSize() + initialOutput.getCount() - 1) / initialOutput.getCount());
+        int limit = CraftBatchLimiter.resolve(
+                mode,
+                craftsPerOutputStack,
+                ServerConfigManager.get().batchCraftLimit(),
+                ServerConfigManager.get().batchCraftLimit());
+        int completed = 0;
+        long outputItems = 0;
+        for (int iteration = 0; iteration < limit; iteration++) {
+            ItemStack output = resultSlots.getItem(0).copy();
+            if (output.isEmpty() || !canAcceptCraftOutput(output, destination)) {
+                break;
+            }
+            getResultSlot().onTake(serverPlayer, output.copy());
+            routeCraftOutput(serverPlayer, output, destination);
+            completed++;
+            outputItems += output.getCount();
+            database.mutate(serverPlayer.getUUID(), data -> {
+                data.recordCraftingOperation();
+                return null;
+            });
+            slotsChanged(craftSlots);
+        }
+        refreshPage();
+        if (completed == 0) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.crafting_destination_full");
+            return false;
+        }
+        sendStatus(serverPlayer, true, "message.simpleplayerstorage.crafting_completed", completed, outputItems);
+        return true;
+    }
+
+    private boolean canAcceptCraftOutput(ItemStack output, CraftDestination destination) {
+        return switch (destination) {
+            case CURSOR -> cursorSpace(output) >= output.getCount();
+            case INVENTORY -> inventorySpaceAll(output) >= output.getCount();
+            case STORAGE -> serverStorage.simulateInsert(output, capacity()).inserted() == output.getCount();
+        };
+    }
+
+    private void routeCraftOutput(ServerPlayer serverPlayer, ItemStack output, CraftDestination destination) {
+        switch (destination) {
+            case CURSOR -> {
+                ItemStack carried = getCarried();
+                if (carried.isEmpty()) {
+                    setCarried(output);
+                } else {
+                    carried.grow(output.getCount());
+                    setCarried(carried);
+                }
+            }
+            case INVENTORY -> {
+                ItemStack remainder = output.copy();
+                playerInventory.add(remainder);
+                if (!remainder.isEmpty()) {
+                    playerInventory.placeItemBackInInventory(remainder);
+                }
+            }
+            case STORAGE -> {
+                StorageTransactionResult inserted = database.mutate(
+                        serverPlayer.getUUID(),
+                        data -> StorageTransactionService.insert(
+                                data,
+                                output,
+                                output.getCount(),
+                                capacity(),
+                                StorageEndpoint.CRAFTING_GRID,
+                                StorageEndpoint.STORAGE));
+                if (inserted.committed() < output.getCount()) {
+                    ItemStack remainder = output.copyWithCount(Math.toIntExact(output.getCount() - inserted.committed()));
+                    playerInventory.placeItemBackInInventory(remainder);
+                }
+            }
+        }
     }
 
     private boolean depositCursor(ServerPlayer player, boolean oneOnly) {
@@ -992,12 +1097,27 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (!(player instanceof ServerPlayer serverPlayer)
                     || serverStorage == null
                     || database == null
-                    || !ServerConfigManager.get().enableCraftingRefill()) {
+                    || (!ServerConfigManager.get().enableCraftingRefill()
+                            && !ServerConfigManager.get().enableCraftingFromStorage())) {
                 return;
             }
             for (int index = 0; index < consumedVariants.size(); index++) {
                 StoredVariantKey key = consumedVariants.get(index);
                 if (key == null || !craftSlots.getItem(index).isEmpty()) {
+                    continue;
+                }
+                boolean filledFromInventory = false;
+                for (int inventoryIndex = 0; inventoryIndex < 36; inventoryIndex++) {
+                    ItemStack candidate = playerInventory.getItem(inventoryIndex);
+                    if (!candidate.isEmpty() && key.equals(StoredVariantKey.of(candidate))) {
+                        craftSlots.setItem(index, candidate.copyWithCount(1));
+                        candidate.shrink(1);
+                        playerInventory.setItem(inventoryIndex, candidate.isEmpty() ? ItemStack.EMPTY : candidate);
+                        filledFromInventory = true;
+                        break;
+                    }
+                }
+                if (filledFromInventory) {
                     continue;
                 }
                 StorageTransactionResult refill = database.mutate(
@@ -1013,6 +1133,8 @@ public final class StorageMenu extends AbstractCraftingMenu {
                     craftSlots.setItem(index, key.variant().toStack(1));
                 }
             }
+            playerInventory.setChanged();
+            slotsChanged(craftSlots);
             refreshPage();
         }
     }
