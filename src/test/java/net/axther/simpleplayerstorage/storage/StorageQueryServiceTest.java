@@ -126,6 +126,24 @@ class StorageQueryServiceTest {
         assertEquals(0, page.entries().size());
     }
 
+    @Test
+    void advancedFiltersAndInlineSortAreAppliedServerSide() {
+        PlayerStorageData data = sampleStorage();
+        data.toggleFavorite(StoredVariantKey.of(new ItemStack(Items.APPLE)));
+
+        StoragePage count = query(data, "count:>5 sort:count order:desc");
+        StoragePage exact = query(data, "id:minecraft:stone");
+        StoragePage favorite = query(data, "is:favorite");
+        StoragePage invalid = query(data, "count:>>5");
+
+        assertEquals(1, count.totalMatches());
+        assertEquals(Items.APPLE, count.entries().getFirst().key().prototype().getItem());
+        assertEquals(1, exact.totalMatches());
+        assertEquals(1, favorite.totalMatches());
+        assertEquals(0, invalid.totalMatches());
+        assertEquals("invalid search term: count:>>5", invalid.queryError());
+    }
+
     private static StoragePage query(PlayerStorageData data, String query) {
         return StorageQueryService.query(
                 data,

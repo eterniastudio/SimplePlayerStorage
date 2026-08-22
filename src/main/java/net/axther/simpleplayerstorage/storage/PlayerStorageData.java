@@ -14,6 +14,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.world.item.ItemStack;
+import net.axther.simpleplayerstorage.automation.PickupMode;
+import net.axther.simpleplayerstorage.automation.RefillRule;
+import net.axther.simpleplayerstorage.rules.DepositRule;
 
 public final class PlayerStorageData {
     private static final Codec<SerializedEntry> SERIALIZED_ENTRY_CODEC =
@@ -29,18 +32,37 @@ public final class PlayerStorageData {
                     StoredVariantKey.CODEC
                             .listOf()
                             .optionalFieldOf("favorites", List.of())
-                            .forGetter(data -> new ArrayList<>(data.favorites)))
+                            .forGetter(data -> new ArrayList<>(data.favorites)),
+                    DepositRule.CODEC
+                            .listOf()
+                            .optionalFieldOf("depositRules", List.of())
+                            .forGetter(PlayerStorageData::depositRules),
+                    PickupMode.CODEC
+                            .optionalFieldOf("pickupMode", PickupMode.DISABLED)
+                            .forGetter(PlayerStorageData::pickupMode),
+                    StorageStatistics.CODEC
+                            .optionalFieldOf("statistics", StorageStatistics.empty())
+                            .forGetter(PlayerStorageData::statistics),
+                    RefillRule.CODEC
+                            .listOf()
+                            .optionalFieldOf("refillRules", List.of())
+                            .forGetter(PlayerStorageData::refillRules))
             .apply(instance, PlayerStorageData::restore));
 
     private final Map<StoredVariantKey, StoredEntry> entries = new LinkedHashMap<>();
     private final Set<StoredVariantKey> favorites = new LinkedHashSet<>();
     private final List<Dynamic<?>> quarantinedEntries = new ArrayList<>();
+    private List<DepositRule> depositRules = List.of();
+    private PickupMode pickupMode = PickupMode.DISABLED;
+    private StorageStatistics statistics = StorageStatistics.empty();
+    private List<RefillRule> refillRules = List.of();
     private StorageTier tier;
     private long totalItems;
     private long revision;
     private long depositSequence;
     private int duplicateEntriesMerged;
     private int zeroEntriesRemoved;
+    private int invalidRulesRemoved;
 
     public PlayerStorageData() {
         this(StorageTier.BASIC);
@@ -96,10 +118,13 @@ public final class PlayerStorageData {
 
         if (commit && accepted > 0) {
             long sequence = ++depositSequence;
+            long now = System.currentTimeMillis();
             StoredEntry current = entries.get(key);
             long newQuantity = accepted + (current == null ? 0 : current.quantity());
-            entries.put(key, new StoredEntry(key, newQuantity, sequence));
+            StoredEntry base = current == null ? new StoredEntry(key, 0, sequence) : current;
+            entries.put(key, base.withDeposit(newQuantity, accepted, sequence, now));
             totalItems += accepted;
+            statistics = statistics.deposited(accepted, now);
             revision++;
         }
 
@@ -131,12 +156,14 @@ public final class PlayerStorageData {
         ItemStack stack = entry.variant().variant().toStack(Math.toIntExact(extracted));
 
         if (commit && extracted > 0) {
+            long now = System.currentTimeMillis();
             if (remaining == 0) {
                 entries.remove(key);
             } else {
-                entries.put(key, entry.withQuantity(remaining));
+                entries.put(key, entry.withWithdrawal(remaining, extracted, now));
             }
             totalItems -= extracted;
+            statistics = statistics.withdrawn(extracted, now);
             revision++;
         }
         return new StorageExtractResult(requested, extracted, stack, remaining, StorageRejection.NONE, revision);
@@ -228,15 +255,92 @@ public final class PlayerStorageData {
                 revision,
                 depositSequence,
                 entries.values().stream().map(SerializedEntry::valid).toList(),
-                favorites);
+                favorites,
+                depositRules,
+                pickupMode,
+                statistics,
+                refillRules);
         copy.quarantinedEntries.addAll(quarantinedEntries);
         copy.duplicateEntriesMerged = duplicateEntriesMerged;
         copy.zeroEntriesRemoved = zeroEntriesRemoved;
+        copy.invalidRulesRemoved = invalidRulesRemoved;
         return copy;
     }
 
     public Set<StoredVariantKey> favorites() {
         return Collections.unmodifiableSet(favorites);
+    }
+
+    public List<DepositRule> depositRules() {
+        return depositRules;
+    }
+
+    public PickupMode pickupMode() {
+        return pickupMode;
+    }
+
+    public StorageStatistics statistics() {
+        return statistics;
+    }
+
+    public List<RefillRule> refillRules() {
+        return refillRules;
+    }
+
+    public boolean setRefillRules(List<RefillRule> proposedRules, int maximumRules) {
+        if (proposedRules == null || proposedRules.size() > Math.max(0, maximumRules)
+                || proposedRules.stream().anyMatch(rule -> rule == null || !rule.valid())
+                || proposedRules.stream().map(RefillRule::inventorySlot).distinct().count() != proposedRules.size()) {
+            throw new IllegalArgumentException("Invalid refill rule list");
+        }
+        List<RefillRule> safeRules = List.copyOf(proposedRules);
+        if (safeRules.equals(refillRules)) {
+            return false;
+        }
+        refillRules = safeRules;
+        revision++;
+        return true;
+    }
+
+    public void recordAutoPickup(long amount) {
+        if (amount > 0) {
+            statistics = statistics.autoPickedUp(amount, System.currentTimeMillis());
+        }
+    }
+
+    public void recordRefill(long amount) {
+        if (amount > 0) {
+            statistics = statistics.refilled(amount, System.currentTimeMillis());
+        }
+    }
+
+    public void recordCraftingOperation() {
+        statistics = statistics.crafted(System.currentTimeMillis());
+    }
+
+    public boolean setDepositRules(List<DepositRule> proposedRules, int maximumRules) {
+        if (proposedRules == null || proposedRules.size() > Math.max(0, maximumRules)
+                || proposedRules.stream().anyMatch(rule -> rule == null || !rule.valid())
+                || proposedRules.stream().map(DepositRule::id).distinct().count() != proposedRules.size()) {
+            throw new IllegalArgumentException("Invalid deposit rule list");
+        }
+        List<DepositRule> safeRules = List.copyOf(proposedRules);
+        if (safeRules.equals(depositRules)) {
+            return false;
+        }
+        depositRules = safeRules;
+        revision++;
+        return true;
+    }
+
+    public boolean setPickupMode(PickupMode mode) {
+        PickupMode safeMode = mode == null ? PickupMode.DISABLED : mode;
+        if (pickupMode == safeMode) {
+            return false;
+        }
+        pickupMode = safeMode;
+        revision++;
+        return true;
     }
 
     public int quarantinedEntryCount() {
@@ -262,7 +366,8 @@ public final class PlayerStorageData {
                 totalItems != recalculated
                         || duplicateEntriesMerged > 0
                         || zeroEntriesRemoved > 0
-                        || !quarantinedEntries.isEmpty());
+                        || !quarantinedEntries.isEmpty()
+                        || invalidRulesRemoved > 0);
     }
 
     public boolean acknowledgeSafeIntegrityRepairs() {
@@ -303,7 +408,11 @@ public final class PlayerStorageData {
             long revision,
             long depositSequence,
             Collection<SerializedEntry> restoredEntries,
-            Collection<StoredVariantKey> restoredFavorites) {
+            Collection<StoredVariantKey> restoredFavorites,
+            Collection<DepositRule> restoredRules,
+            PickupMode restoredPickupMode,
+            StorageStatistics restoredStatistics,
+            Collection<RefillRule> restoredRefillRules) {
         PlayerStorageData data = new PlayerStorageData(tier);
         data.revision = Math.max(0, revision);
         data.depositSequence = Math.max(0, depositSequence);
@@ -329,12 +438,39 @@ public final class PlayerStorageData {
                         (left, right) -> new StoredEntry(
                                 left.variant(),
                                 Math.addExact(left.quantity(), right.quantity()),
-                                Math.max(left.lastDepositedSequence(), right.lastDepositedSequence())));
+                                Math.max(left.lastDepositedSequence(), right.lastDepositedSequence()),
+                                Math.max(left.lastDepositedAtEpochMillis(), right.lastDepositedAtEpochMillis()),
+                                Math.max(left.lastWithdrawnAtEpochMillis(), right.lastWithdrawnAtEpochMillis()),
+                                Math.max(left.lastInteractedAtEpochMillis(), right.lastInteractedAtEpochMillis()),
+                                Math.addExact(left.totalDeposited(), right.totalDeposited()),
+                                Math.addExact(left.totalWithdrawn(), right.totalWithdrawn())));
                 data.totalItems = Math.addExact(data.totalItems, entry.quantity());
                 data.depositSequence = Math.max(data.depositSequence, entry.lastDepositedSequence());
             }
         }
         data.favorites.addAll(restoredFavorites);
+        java.util.Set<String> ruleIds = new java.util.HashSet<>();
+        List<DepositRule> validRules = new ArrayList<>();
+        for (DepositRule rule : restoredRules) {
+            if (rule != null && rule.valid() && ruleIds.add(rule.id()) && validRules.size() < 256) {
+                validRules.add(rule);
+            } else {
+                data.invalidRulesRemoved++;
+            }
+        }
+        data.depositRules = List.copyOf(validRules);
+        data.pickupMode = restoredPickupMode == null ? PickupMode.DISABLED : restoredPickupMode;
+        data.statistics = restoredStatistics == null ? StorageStatistics.empty() : restoredStatistics;
+        java.util.Set<Integer> refillSlots = new java.util.HashSet<>();
+        List<RefillRule> validRefillRules = new ArrayList<>();
+        for (RefillRule rule : restoredRefillRules) {
+            if (rule != null && rule.valid() && refillSlots.add(rule.inventorySlot()) && validRefillRules.size() < 36) {
+                validRefillRules.add(rule);
+            } else {
+                data.invalidRulesRemoved++;
+            }
+        }
+        data.refillRules = List.copyOf(validRefillRules);
         return data;
     }
 

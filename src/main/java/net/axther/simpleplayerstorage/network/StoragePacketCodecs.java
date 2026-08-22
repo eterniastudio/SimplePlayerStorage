@@ -8,6 +8,7 @@ import net.axther.simpleplayerstorage.storage.StoragePage;
 import net.axther.simpleplayerstorage.storage.StoragePageEntry;
 import net.axther.simpleplayerstorage.storage.StorageTier;
 import net.axther.simpleplayerstorage.storage.StoredVariantKey;
+import net.axther.simpleplayerstorage.storage.StorageStatistics;
 
 final class StoragePacketCodecs {
     static final int MAX_PAGE_ENTRIES = 96;
@@ -25,6 +26,11 @@ final class StoragePacketCodecs {
         buffer.writeVarInt(page.occupiedVariants());
         buffer.writeVarLong(page.totalItems());
         buffer.writeBoolean(page.overCapacity());
+        buffer.writeUtf(page.queryError(), 256);
+        buffer.writeByte(page.pickupModeOrdinal());
+        buffer.writeVarInt(page.depositRuleCount());
+        buffer.writeVarInt(page.refillRuleCount());
+        writeStatistics(buffer, page.statistics());
         buffer.writeVarInt(page.totalMatches());
         buffer.writeVarInt(page.offset());
         buffer.writeVarInt(page.pageSize());
@@ -33,6 +39,9 @@ final class StoragePacketCodecs {
             ItemVariant.PACKET_CODEC.encode(buffer, entry.key().variant());
             buffer.writeVarLong(entry.quantity());
             buffer.writeVarLong(entry.lastDepositedSequence());
+            buffer.writeVarLong(entry.lastDepositedAtEpochMillis());
+            buffer.writeVarLong(entry.lastWithdrawnAtEpochMillis());
+            buffer.writeVarLong(entry.lastInteractedAtEpochMillis());
             buffer.writeBoolean(entry.favorite());
         }
     }
@@ -47,6 +56,11 @@ final class StoragePacketCodecs {
         int occupiedVariants = Math.max(0, buffer.readVarInt());
         long totalItems = Math.max(0, buffer.readVarLong());
         boolean overCapacity = buffer.readBoolean();
+        String queryError = buffer.readUtf(256);
+        int pickupModeOrdinal = buffer.readUnsignedByte();
+        int depositRuleCount = Math.max(0, buffer.readVarInt());
+        int refillRuleCount = Math.max(0, buffer.readVarInt());
+        StorageStatistics statistics = readStatistics(buffer);
         int totalMatches = Math.max(0, buffer.readVarInt());
         int offset = Math.max(0, buffer.readVarInt());
         int pageSize = Math.clamp(buffer.readVarInt(), 1, MAX_PAGE_ENTRIES);
@@ -56,6 +70,9 @@ final class StoragePacketCodecs {
             StoredVariantKey key = StoredVariantKey.of(ItemVariant.PACKET_CODEC.decode(buffer));
             entries.add(new StoragePageEntry(
                     key,
+                    Math.max(0, buffer.readVarLong()),
+                    Math.max(0, buffer.readVarLong()),
+                    Math.max(0, buffer.readVarLong()),
                     Math.max(0, buffer.readVarLong()),
                     Math.max(0, buffer.readVarLong()),
                     buffer.readBoolean()));
@@ -70,9 +87,37 @@ final class StoragePacketCodecs {
                 occupiedVariants,
                 totalItems,
                 overCapacity,
+                queryError,
+                pickupModeOrdinal,
+                depositRuleCount,
+                refillRuleCount,
+                statistics,
                 totalMatches,
                 offset,
                 pageSize,
                 entries);
+    }
+
+    private static void writeStatistics(RegistryFriendlyByteBuf buffer, StorageStatistics statistics) {
+        buffer.writeVarLong(statistics.totalDeposited());
+        buffer.writeVarLong(statistics.totalWithdrawn());
+        buffer.writeVarLong(statistics.itemsMovedByAutoPickup());
+        buffer.writeVarLong(statistics.itemsMovedByRefill());
+        buffer.writeVarLong(statistics.craftingOperationsCompleted());
+        buffer.writeVarLong(statistics.transactionCount());
+        buffer.writeVarLong(statistics.firstStorageUseEpochMillis());
+        buffer.writeVarLong(statistics.lastStorageActivityEpochMillis());
+    }
+
+    private static StorageStatistics readStatistics(RegistryFriendlyByteBuf buffer) {
+        return new StorageStatistics(
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong(),
+                buffer.readVarLong());
     }
 }

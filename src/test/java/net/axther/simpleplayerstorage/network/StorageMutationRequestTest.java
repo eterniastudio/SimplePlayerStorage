@@ -18,4 +18,12 @@ class StorageMutationRequestTest {
 
         assertEquals(38L, request.operationId());
     }
+
+    @Test
+    void pickupPreferenceRequestCarriesOperationAndMode() {
+        PickupModeRequest request = new PickupModeRequest(4, 9L, 12L, 39L, 2);
+
+        assertEquals(39L, request.operationId());
+        assertEquals(2, request.modeOrdinal());
+    }
 }

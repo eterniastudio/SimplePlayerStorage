@@ -7,6 +7,8 @@ import java.util.Locale;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.BlockItem;
 
 public final class StorageQueryService {
     private static final int ABSOLUTE_MAX_PAGE_SIZE = 96;
@@ -45,16 +47,28 @@ public final class StorageQueryService {
             int maximumSearchLength,
             StorageCapacity capacity,
             StorageCapacity nextCapacity) {
+        return query(storage, request, metadata, maximumSearchLength, 16, capacity, nextCapacity);
+    }
+
+    public static StoragePage query(
+            PlayerStorageData storage,
+            StorageQuery request,
+            StorageSearchMetadata metadata,
+            int maximumSearchLength,
+            int maximumQueryComplexity,
+            StorageCapacity capacity,
+            StorageCapacity nextCapacity) {
         int safeSearchLength = Math.max(0, maximumSearchLength);
         String text = request.text().substring(0, Math.min(request.text().length(), safeSearchLength));
         int pageSize = Math.clamp(request.pageSize(), 1, ABSOLUTE_MAX_PAGE_SIZE);
+        AdvancedStorageQuery parsed = AdvancedStorageQueryParser.parse(text, maximumQueryComplexity);
 
         List<IndexedEntry> matches = new ArrayList<>();
         int index = 0;
         for (StoredEntry entry : storage.entries()) {
             boolean favorite = storage.isFavorite(entry.variant());
             SearchDocument document = SearchDocument.create(entry, favorite, metadata, index++);
-            if ((!request.favoritesOnly() || favorite) && matches(document, text)) {
+            if ((!request.favoritesOnly() || favorite) && matches(document, parsed)) {
                 matches.add(new IndexedEntry(entry, favorite, document));
             }
         }
@@ -65,14 +79,16 @@ public final class StorageQueryService {
                 }
                 StoredEntry emptyFavorite = new StoredEntry(favorite, 0, 0);
                 SearchDocument document = SearchDocument.create(emptyFavorite, true, metadata, index++);
-                if (matches(document, text)) {
+                if (matches(document, parsed)) {
                     matches.add(new IndexedEntry(emptyFavorite, true, document));
                 }
             }
         }
 
-        Comparator<IndexedEntry> comparator = comparator(request.sortMode());
-        if (!request.ascending()) {
+        StorageSortMode effectiveSort = parsed.sortOverride() == null ? request.sortMode() : parsed.sortOverride();
+        boolean effectiveAscending = parsed.ascendingOverride() == null ? request.ascending() : parsed.ascendingOverride();
+        Comparator<IndexedEntry> comparator = comparator(effectiveSort);
+        if (!effectiveAscending) {
             comparator = comparator.reversed();
         }
         if (request.prioritizeFavorites()) {
@@ -87,6 +103,9 @@ public final class StorageQueryService {
                         entry.entry().variant(),
                         entry.entry().quantity(),
                         entry.entry().lastDepositedSequence(),
+                        entry.entry().lastDepositedAtEpochMillis(),
+                        entry.entry().lastWithdrawnAtEpochMillis(),
+                        entry.entry().lastInteractedAtEpochMillis(),
                         entry.favorite()))
                 .toList();
         return new StoragePage(
@@ -99,48 +118,54 @@ public final class StorageQueryService {
                 storage.occupiedVariants(),
                 storage.totalItems(),
                 storage.isOverCapacity(capacity),
+                parsed.valid() ? "" : parsed.error(),
+                storage.pickupMode().ordinal(),
+                storage.depositRules().size(),
+                storage.refillRules().size(),
+                storage.statistics(),
                 matches.size(),
                 offset,
                 pageSize,
                 pageEntries);
     }
 
-    private static boolean matches(SearchDocument document, String rawQuery) {
-        String normalized = normalize(rawQuery);
-        if (normalized.isBlank()) {
-            return true;
+    private static boolean matches(SearchDocument document, AdvancedStorageQuery query) {
+        if (!query.valid()) {
+            return false;
         }
-        for (String rawBranch : normalized.split("\\|")) {
-            String branch = rawBranch.trim();
-            if (branch.isEmpty()) {
-                continue;
-            }
-            boolean branchMatches = true;
-            for (String term : branch.split("\\s+")) {
-                if (!matchesTerm(document, term)) {
-                    branchMatches = false;
-                    break;
-                }
-            }
-            if (branchMatches) {
+        for (List<SearchTerm> branch : query.branches()) {
+            if (branch.stream().allMatch(term -> matchesTerm(document, term))) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean matchesTerm(SearchDocument document, String term) {
-        if (term.startsWith("@")) {
-            return document.namespace().contains(term.substring(1));
-        }
-        if (term.startsWith("#")) {
-            return document.tooltip().contains(term.substring(1));
-        }
-        if (term.startsWith("$")) {
-            String needle = term.substring(1);
-            return document.tags().stream().anyMatch(tag -> tag.contains(needle));
-        }
-        return document.general().contains(term);
+    private static boolean matchesTerm(SearchDocument document, SearchTerm term) {
+        return switch (term.field()) {
+            case GENERAL -> document.general().contains(term.operand());
+            case NAME -> document.name().contains(term.operand());
+            case IDENTIFIER -> document.identifier().equals(term.operand());
+            case NAMESPACE -> document.namespace().contains(term.operand());
+            case TOOLTIP -> document.tooltip().contains(term.operand());
+            case TAG -> document.tags().stream().anyMatch(tag -> tag.contains(term.operand()));
+            case COUNT -> switch (term.comparison()) {
+                case EQUAL -> document.count() == term.count();
+                case GREATER -> document.count() > term.count();
+                case GREATER_OR_EQUAL -> document.count() >= term.count();
+                case LESS -> document.count() < term.count();
+                case LESS_OR_EQUAL -> document.count() <= term.count();
+            };
+            case FAVORITE -> document.favorite();
+            case DAMAGEABLE -> document.damageable();
+            case ENCHANTED -> document.enchanted();
+            case FOOD -> document.food();
+            case BLOCK -> document.block();
+            case CONTAINER -> document.container();
+            case RECENT -> document.recent();
+            case CUSTOM_NAME -> document.customName();
+            case CUSTOM_DATA -> document.customData();
+        };
     }
 
     private static Comparator<IndexedEntry> comparator(StorageSortMode mode) {
@@ -161,10 +186,21 @@ public final class StorageQueryService {
 
     private record SearchDocument(
             String name,
+            String identifier,
             String namespace,
             String tooltip,
             Set<String> tags,
             String general,
+            long count,
+            boolean favorite,
+            boolean damageable,
+            boolean enchanted,
+            boolean food,
+            boolean block,
+            boolean container,
+            boolean recent,
+            boolean customName,
+            boolean customData,
             int originalIndex) {
         private static SearchDocument create(
                 StoredEntry entry, boolean favorite, StorageSearchMetadata metadata, int originalIndex) {
@@ -176,12 +212,25 @@ public final class StorageQueryService {
             Set<String> tags = metadata.tags(entry.variant()).stream()
                     .map(StorageQueryService::normalize)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            var prototype = entry.variant().prototype();
             return new SearchDocument(
                     name,
+                    id.toString(),
                     namespace,
                     tooltip,
                     tags,
                     String.join(" ", name, namespace, path, tooltip, String.join(" ", tags)),
+                    entry.quantity(),
+                    favorite,
+                    prototype.isDamageableItem(),
+                    prototype.isEnchanted(),
+                    prototype.has(DataComponents.CONSUMABLE),
+                    prototype.getItem() instanceof BlockItem,
+                    prototype.has(DataComponents.CONTAINER) || prototype.has(DataComponents.BUNDLE_CONTENTS),
+                    entry.lastInteractedAtEpochMillis() > 0
+                            && entry.lastInteractedAtEpochMillis() >= System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1_000,
+                    prototype.has(DataComponents.CUSTOM_NAME),
+                    prototype.has(DataComponents.CUSTOM_DATA),
                     originalIndex);
         }
     }

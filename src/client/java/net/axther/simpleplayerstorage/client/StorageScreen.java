@@ -20,6 +20,8 @@ import net.axther.simpleplayerstorage.network.FavoriteToggleRequest;
 import net.axther.simpleplayerstorage.network.StorageAction;
 import net.axther.simpleplayerstorage.network.StorageActionRequest;
 import net.axther.simpleplayerstorage.network.StorageQueryRequest;
+import net.axther.simpleplayerstorage.network.PickupModeRequest;
+import net.axther.simpleplayerstorage.automation.PickupMode;
 import net.axther.simpleplayerstorage.storage.CompactCountFormatter;
 import net.axther.simpleplayerstorage.storage.StoragePage;
 import net.axther.simpleplayerstorage.storage.StoragePageEntry;
@@ -140,7 +142,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void createOptionButtons() {
-        for (int index = 0; index < 5; index++) {
+        for (int index = 0; index < 6; index++) {
             final int option = index;
             Button button = Button.builder(Component.empty(), input -> toggleClientOption(option))
                     .bounds(leftPos + GRID_X, topPos + GRID_Y + 1 + index * 15, COLUMNS * CELL, 14)
@@ -157,6 +159,18 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void toggleClientOption(int option) {
+        if (option == 5) {
+            int nextMode = (menu.page().pickupModeOrdinal() + 1) % PickupMode.values().length;
+            if (ClientPlayNetworking.canSend(PickupModeRequest.TYPE)) {
+                ClientPlayNetworking.send(new PickupModeRequest(
+                        menu.containerId,
+                        menu.sessionNonce(),
+                        menu.page().revision(),
+                        nextOperationId(),
+                        nextMode));
+            }
+            return;
+        }
         ClientConfig current = ClientConfigManager.get();
         ClientConfigManager.update(config -> switch (option) {
             case 0 -> config.withOptions(
@@ -197,7 +211,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void updateOptionLabels() {
-        if (optionButtons.size() != 5) {
+        if (optionButtons.size() != 6) {
             return;
         }
         ClientConfig config = ClientConfigManager.get();
@@ -206,6 +220,11 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         optionButtons.get(2).setMessage(optionLabel("compact_counts", config.compactCountDisplay()));
         optionButtons.get(3).setMessage(optionLabel("favorite_priority", config.favoritePrioritization()));
         optionButtons.get(4).setMessage(optionLabel("search_autofocus", config.searchAutofocus()));
+        PickupMode mode = PickupMode.values()[Math.clamp(
+                menu.page().pickupModeOrdinal(), 0, PickupMode.values().length - 1)];
+        optionButtons.get(5).setMessage(Component.translatable(
+                "option.simpleplayerstorage.pickup_mode",
+                Component.translatable("pickup_mode.simpleplayerstorage." + mode.serializedName())));
     }
 
     private Component optionLabel(String option, boolean enabled) {
@@ -260,6 +279,10 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
 
     public void acceptPage(StoragePage page) {
         menu.updateClientPage(page);
+        updateOptionLabels();
+        if (searchBox != null && !page.queryError().isEmpty()) {
+            searchBox.setTooltip(Tooltip.create(Component.literal(page.queryError())));
+        }
         updateUpgradeState();
     }
 

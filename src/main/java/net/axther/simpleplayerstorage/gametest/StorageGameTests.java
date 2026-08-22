@@ -30,6 +30,7 @@ public final class StorageGameTests {
     public void uuidDatabaseIsGlobalAcrossDimensions(GameTestHelper helper) {
         UUID playerId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd");
         PlayerStorageDatabase first = PlayerStorageDatabase.get(helper.getLevel().getServer());
+        first.clear(playerId);
         first.getOrCreate(playerId).insert(new ItemStack(Items.DIAMOND, 4));
         PlayerStorageDatabase second = PlayerStorageDatabase.get(helper.getLevel().getServer());
         helper.assertTrue(first == second, "Every dimension resolves the server-global saved data");

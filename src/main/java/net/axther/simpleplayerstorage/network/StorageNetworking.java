@@ -27,6 +27,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(StorageQueryRequest.TYPE, StorageQueryRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(StorageActionRequest.TYPE, StorageActionRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(FavoriteToggleRequest.TYPE, FavoriteToggleRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PickupModeRequest.TYPE, PickupModeRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -75,6 +76,16 @@ public final class StorageNetworking {
                 }
             } else {
                 logRejected(player, "favorite action for an invalid storage session");
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(PickupModeRequest.TYPE, (request, context) -> {
+            ServerPlayer player = context.player();
+            if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
+                if (!menu.setPickupMode(player, request.modeOrdinal(), request.expectedRevision(), request.operationId())) {
+                    logRejected(player, "invalid, duplicate, or stale pickup-mode action");
+                }
+            } else {
+                logRejected(player, "pickup-mode action for an invalid storage session");
             }
         });
     }

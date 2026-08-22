@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import java.util.List;
+import net.axther.simpleplayerstorage.automation.PickupMode;
+import net.axther.simpleplayerstorage.automation.RefillRule;
+import net.axther.simpleplayerstorage.rules.DepositRule;
+import net.axther.simpleplayerstorage.rules.RuleAction;
+import net.axther.simpleplayerstorage.rules.RuleMatchType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.RegistryAccess;
@@ -231,6 +236,36 @@ class PlayerStorageDataTest {
         assertEquals(37, decoded.quantityOf(key));
         assertTrue(decoded.isFavorite(key));
         assertEquals(storage.revision(), decoded.revision());
+    }
+
+    @Test
+    void codecRoundTripPreservesPhaseTwoRulesAndPickupPreference() {
+        PlayerStorageData storage = new PlayerStorageData();
+        storage.setDepositRules(
+                List.of(new DepositRule(
+                        "deny-apples",
+                        "No apples",
+                        RuleMatchType.REGISTRY_ID,
+                        "minecraft:apple",
+                        RuleAction.DENY,
+                        true,
+                        10,
+                        true)),
+                64);
+        storage.setPickupMode(PickupMode.RULE_MATCHED_ITEMS);
+        storage.setRefillRules(
+                List.of(RefillRule.exact(0, StoredVariantKey.of(new ItemStack(Items.APPLE)), 2, 16, true)),
+                9);
+        var ops = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)
+                .createSerializationContext(JsonOps.INSTANCE);
+
+        JsonElement encoded = PlayerStorageData.CODEC.encodeStart(ops, storage).getOrThrow();
+        PlayerStorageData decoded = PlayerStorageData.CODEC.parse(ops, encoded).getOrThrow();
+
+        assertEquals(PickupMode.RULE_MATCHED_ITEMS, decoded.pickupMode());
+        assertEquals(1, decoded.depositRules().size());
+        assertEquals("deny-apples", decoded.depositRules().getFirst().id());
+        assertEquals(1, decoded.refillRules().size());
     }
 
     @Test

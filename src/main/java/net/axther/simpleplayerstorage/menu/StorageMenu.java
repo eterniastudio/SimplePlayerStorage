@@ -48,6 +48,7 @@ import net.axther.simpleplayerstorage.storage.StorageRejection;
 import net.axther.simpleplayerstorage.transaction.StorageEndpoint;
 import net.axther.simpleplayerstorage.transaction.StorageTransactionResult;
 import net.axther.simpleplayerstorage.transaction.StorageTransactionService;
+import net.axther.simpleplayerstorage.automation.PickupMode;
 
 public final class StorageMenu extends AbstractCraftingMenu {
     public static final int BUTTON_DEPOSIT_MAIN = 0;
@@ -125,6 +126,7 @@ public final class StorageMenu extends AbstractCraftingMenu {
                 new StorageQuery("", StorageSortMode.NAME, true, false, true, 0, 48),
                 new ServerStorageSearchMetadata(player),
                 ServerConfigManager.get().maximumSearchLength(),
+                ServerConfigManager.get().maximumQueryComplexity(),
                 capacity,
                 nextCapacity);
         return StoragePageLimiter.limit(
@@ -252,6 +254,29 @@ public final class StorageMenu extends AbstractCraftingMenu {
 
     public long duplicateOperationRejections() {
         return operationTracker.duplicateRejections();
+    }
+
+    public boolean setPickupMode(
+            ServerPlayer serverPlayer, int modeOrdinal, long expectedRevision, long operationId) {
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision
+                || modeOrdinal < 0
+                || modeOrdinal >= PickupMode.values().length) {
+            refreshPage();
+            return false;
+        }
+        PickupMode mode = PickupMode.values()[modeOrdinal];
+        database.mutate(serverPlayer.getUUID(), data -> data.setPickupMode(mode));
+        refreshPage();
+        sendStatus(
+                serverPlayer,
+                true,
+                "message.simpleplayerstorage.pickup_mode",
+                net.minecraft.network.chat.Component.translatable(
+                        "pickup_mode.simpleplayerstorage." + mode.serializedName()));
+        return true;
     }
 
     private boolean depositCursor(ServerPlayer player, boolean oneOnly) {
@@ -387,6 +412,7 @@ public final class StorageMenu extends AbstractCraftingMenu {
                 query,
                 searchMetadata,
                 ServerConfigManager.get().maximumSearchLength(),
+                ServerConfigManager.get().maximumQueryComplexity(),
                 capacity(),
                 serverStorage.tier().next()
                         .map(ServerConfigManager.get()::capacity)

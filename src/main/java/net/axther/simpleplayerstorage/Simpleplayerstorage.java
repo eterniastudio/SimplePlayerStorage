@@ -6,6 +6,7 @@ import net.axther.simpleplayerstorage.network.StorageNetworking;
 import net.axther.simpleplayerstorage.config.ServerConfigManager;
 import net.axther.simpleplayerstorage.command.StorageCommands;
 import net.fabricmc.api.ModInitializer;
+import net.axther.simpleplayerstorage.automation.RefillManager;
 import net.minecraft.resources.Identifier;
 
 public class Simpleplayerstorage implements ModInitializer {
@@ -22,5 +23,6 @@ public class Simpleplayerstorage implements ModInitializer {
         ModMenus.register();
         StorageNetworking.register();
         StorageCommands.register();
+        RefillManager.register();
     }
 }

@@ -83,5 +83,11 @@
   "command.simpleplayerstorage.tier_set_over_capacity": "Warning: the selected tier is below current usage; existing items were preserved and deposits are blocked.",
   "command.simpleplayerstorage.capacity": "%s: %s/%s variants, %s/%s items, over capacity: %s.",
   "command.simpleplayerstorage.cleared": "Cleared %s variants and %s items from %s.",
-  "command.simpleplayerstorage.reloaded": "Simple Player Storage configuration reloaded."
+  "command.simpleplayerstorage.reloaded": "Simple Player Storage configuration reloaded.",
+  "option.simpleplayerstorage.pickup_mode": "Auto-pickup: %s",
+  "pickup_mode.simpleplayerstorage.disabled": "Off",
+  "pickup_mode.simpleplayerstorage.existing_variants_only": "Existing variants only",
+  "pickup_mode.simpleplayerstorage.rule_matched_items": "Rule-matched items",
+  "pickup_mode.simpleplayerstorage.all_eligible_items": "All eligible items",
+  "message.simpleplayerstorage.pickup_mode": "Auto-pickup mode: %s"
 }
