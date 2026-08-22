@@ -1,0 +1,4 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "simpleplayerstorage:item/iron_storage_upgrade" }
+}

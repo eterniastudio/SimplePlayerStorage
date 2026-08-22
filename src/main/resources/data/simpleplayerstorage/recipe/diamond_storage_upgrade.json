@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["ADA", "DSD", "ADA"],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "D": "minecraft:diamond",
+    "S": "#minecraft:shulker_boxes"
+  },
+  "result": { "id": "simpleplayerstorage:diamond_storage_upgrade" }
+}

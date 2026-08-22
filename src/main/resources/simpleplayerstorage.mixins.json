@@ -4,6 +4,7 @@
   "package": "net.axther.simpleplayerstorage.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ItemEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1
