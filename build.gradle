@@ -61,6 +61,36 @@ test {
     useJUnitPlatform()
 }
 
+tasks.register('checkFormatting') {
+    group = 'verification'
+    description = 'Reject tabs, trailing whitespace, and missing final newlines in maintained text sources.'
+    doLast {
+        def maintained = files(
+                fileTree('src') { include '**/*.java', '**/*.json' },
+                fileTree('.github') { include '**/*.yml', '**/*.yaml' },
+                fileTree('.') { include '*.md', '*.gradle', 'gradle.properties' })
+        def failures = []
+        maintained.each { file ->
+            def text = file.getText('UTF-8')
+            text.readLines().eachWithIndex { line, index ->
+                if (line.contains('\t')) failures << "${file}:${index + 1}: tab character"
+                if (line ==~ /.*[ \t]+$/) failures << "${file}:${index + 1}: trailing whitespace"
+            }
+            if (!text.isEmpty() && !text.endsWith('\n')) failures << "${file}: missing final newline"
+        }
+        if (!failures.isEmpty()) {
+            throw new GradleException("Formatting validation failed:\n" + failures.join('\n'))
+        }
+    }
+}
+
+check.dependsOn tasks.named('checkFormatting')
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 def resourceVersion = project.version
 def resourceMinecraftVersion = project.minecraft_version
 def resourceLoaderVersion = project.loader_version

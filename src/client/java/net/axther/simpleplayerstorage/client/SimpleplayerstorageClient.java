@@ -14,6 +14,7 @@ import net.axther.simpleplayerstorage.menu.StorageMenu;
 import net.axther.simpleplayerstorage.network.OpenStorageRequest;
 import net.axther.simpleplayerstorage.network.StoragePageResponse;
 import net.axther.simpleplayerstorage.network.StorageStatusResponse;
+import net.axther.simpleplayerstorage.network.PickupBypassRequest;
 
 public class SimpleplayerstorageClient implements ClientModInitializer {
     private static final KeyMapping.Category CATEGORY =
@@ -23,7 +24,14 @@ public class SimpleplayerstorageClient implements ClientModInitializer {
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_I,
             CATEGORY));
+    private static final KeyMapping PICKUP_BYPASS = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.simpleplayerstorage.pickup_bypass",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_B,
+            CATEGORY));
     private static boolean replacementRequested;
+    private static boolean lastBypassHeld;
+    private static long bypassSequence;
 
     @Override
     public void onInitializeClient() {
@@ -47,7 +55,13 @@ public class SimpleplayerstorageClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.player == null || client.getConnection() == null) {
+                lastBypassHeld = false;
                 return;
+            }
+            boolean bypassHeld = PICKUP_BYPASS.isDown();
+            if (bypassHeld != lastBypassHeld && ClientPlayNetworking.canSend(PickupBypassRequest.TYPE)) {
+                lastBypassHeld = bypassHeld;
+                ClientPlayNetworking.send(new PickupBypassRequest(++bypassSequence, bypassHeld));
             }
             while (OPEN_STORAGE.consumeClick()) {
                 if (!(client.player.containerMenu instanceof StorageMenu)

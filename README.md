@@ -71,6 +71,8 @@ The left rail changes rows, sorting, direction, and favorite filtering. The gear
 
 Deposit rules support exact variants, identifiers, tags, namespaces, names/tooltips, component traits, favorites, and existing variants. Rules have allow/deny actions, priority, enable state, and stop-processing behavior; explicit denies win. Automatic pickup can be off, existing variants only, rule matches only, or all eligible items, and routes only the storage-accepted portion.
 
+Hold the configurable `B` key to invert the current player pickup mode temporarily. An enabled mode becomes bypassed; an off mode temporarily accepts all otherwise eligible items. The state is ephemeral, sequence-checked, and cleared on disconnect; it never overrides the server's global automation disable.
+
 Hotbar refill is off by default and server controlled. Alt + middle-click a stored entry to bind/unbind it to the currently selected hotbar slot (target one full stack, refill at eight or fewer). The saved rule model also supports item/tag selectors, custom thresholds, targets, cooldowns, and recursion protection. Armor, crafting, upgrade, arbitrary container, and unknown mod equipment slots are excluded.
 
 ## Upgrades and recipes

@@ -9,6 +9,7 @@ import net.axther.simpleplayerstorage.rules.RuleEvaluationContext;
 import net.axther.simpleplayerstorage.storage.PlayerStorageDatabase;
 import net.axther.simpleplayerstorage.network.StoragePageLimiter;
 import net.axther.simpleplayerstorage.storage.StoredVariantKey;
+import net.axther.simpleplayerstorage.automation.PickupBypassState;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,7 +50,7 @@ abstract class ItemEntityMixin {
         AutoPickupResult result = database.mutate(player.getUUID(), data -> AutoPickupService.route(
                 data,
                 entityStack,
-                data.pickupMode(),
+                PickupBypassState.effectiveMode(player.getUUID(), data.pickupMode()),
                 data.depositRules(),
                 new RuleEvaluationContext(
                         tags,

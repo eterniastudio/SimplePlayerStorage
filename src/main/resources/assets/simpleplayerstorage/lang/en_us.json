@@ -3,6 +3,7 @@
   "key.category.simpleplayerstorage": "Simple Player Storage",
   "key.categories.simpleplayerstorage.storage": "Simple Player Storage",
   "key.simpleplayerstorage.open_storage": "Open Personal Storage",
+  "key.simpleplayerstorage.pickup_bypass": "Hold to Invert Automatic Pickup",
   "key.simpleplayerstorage.toggle_favorite": "Toggle Storage Favorite",
   "tier.simpleplayerstorage.basic": "Basic",
   "tier.simpleplayerstorage.iron": "Iron",

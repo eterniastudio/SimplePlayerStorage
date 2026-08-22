@@ -4,6 +4,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.axther.simpleplayerstorage.automation.PickupBypassState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -32,6 +34,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(BulkWithdrawalRequest.TYPE, BulkWithdrawalRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CraftBatchRequest.TYPE, CraftBatchRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(AutomationRuleRequest.TYPE, AutomationRuleRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PickupBypassRequest.TYPE, PickupBypassRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -149,6 +152,13 @@ public final class StorageNetworking {
                 logRejected(player, "automation rule toggle for an invalid storage session");
             }
         });
+        ServerPlayNetworking.registerGlobalReceiver(PickupBypassRequest.TYPE, (request, context) -> {
+            if (!PickupBypassState.update(context.player().getUUID(), request.sequence(), request.held())) {
+                logRejected(context.player(), "stale or invalid pickup-bypass state");
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register(
+                (handler, server) -> PickupBypassState.clear(handler.getPlayer().getUUID()));
     }
 
     private static StorageMenu validatedMenu(ServerPlayer player, int containerId, long sessionNonce) {
