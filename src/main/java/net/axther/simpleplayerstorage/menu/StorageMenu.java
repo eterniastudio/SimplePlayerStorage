@@ -31,8 +31,6 @@ import net.axther.simpleplayerstorage.network.StoragePageResponse;
 import net.axther.simpleplayerstorage.network.StorageStatusResponse;
 import net.axther.simpleplayerstorage.storage.PlayerStorageData;
 import net.axther.simpleplayerstorage.storage.PlayerStorageDatabase;
-import net.axther.simpleplayerstorage.storage.StorageInsertResult;
-import net.axther.simpleplayerstorage.storage.StorageExtractResult;
 import net.axther.simpleplayerstorage.storage.StoragePage;
 import net.axther.simpleplayerstorage.storage.StorageQuery;
 import net.axther.simpleplayerstorage.storage.StorageQueryService;
@@ -41,9 +39,15 @@ import net.axther.simpleplayerstorage.storage.StorageSortMode;
 import net.axther.simpleplayerstorage.storage.StorageUpgradeResult;
 import net.axther.simpleplayerstorage.storage.StoredVariantKey;
 import net.axther.simpleplayerstorage.network.StorageAction;
+import net.axther.simpleplayerstorage.network.OperationDecision;
+import net.axther.simpleplayerstorage.network.OperationTracker;
 import net.axther.simpleplayerstorage.network.StoragePageLimiter;
 import net.axther.simpleplayerstorage.config.ServerConfigManager;
 import net.axther.simpleplayerstorage.storage.StorageCapacity;
+import net.axther.simpleplayerstorage.storage.StorageRejection;
+import net.axther.simpleplayerstorage.transaction.StorageEndpoint;
+import net.axther.simpleplayerstorage.transaction.StorageTransactionResult;
+import net.axther.simpleplayerstorage.transaction.StorageTransactionService;
 
 public final class StorageMenu extends AbstractCraftingMenu {
     public static final int BUTTON_DEPOSIT_MAIN = 0;
@@ -67,6 +71,9 @@ public final class StorageMenu extends AbstractCraftingMenu {
     private final long sessionNonce;
     private final PlayerStorageData serverStorage;
     private final PlayerStorageDatabase database;
+    private final OperationTracker operationTracker = new OperationTracker(
+            ServerConfigManager.get().maximumOperationIdsRetained(),
+            ServerConfigManager.get().operationIdExpirationMillis());
     private StoragePage page;
     private StorageQuery query = new StorageQuery("", StorageSortMode.NAME, true, false, true, 0, 48);
     private StorageSearchMetadata searchMetadata;
@@ -179,8 +186,17 @@ public final class StorageMenu extends AbstractCraftingMenu {
         return true;
     }
 
-    public boolean performAction(ServerPlayer serverPlayer, StorageAction action, int pageIndex, long expectedRevision) {
-        if (action == null || serverStorage == null || database == null || serverStorage.revision() != expectedRevision) {
+    public boolean performAction(
+            ServerPlayer serverPlayer,
+            StorageAction action,
+            int pageIndex,
+            long expectedRevision,
+            long operationId) {
+        if (!acceptOperation(operationId)
+                || action == null
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision) {
             refreshPage();
             return false;
         }
@@ -208,11 +224,15 @@ public final class StorageMenu extends AbstractCraftingMenu {
         };
     }
 
-    public boolean toggleFavorite(ServerPlayer serverPlayer, int pageIndex, long expectedRevision) {
+    public boolean toggleFavorite(
+            ServerPlayer serverPlayer, int pageIndex, long expectedRevision, long operationId) {
         if (!ServerConfigManager.get().enableFavorites()) {
             return false;
         }
-        if (serverStorage == null || database == null || serverStorage.revision() != expectedRevision) {
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision) {
             refreshPage();
             return false;
         }
@@ -226,6 +246,14 @@ public final class StorageMenu extends AbstractCraftingMenu {
         return true;
     }
 
+    public boolean acceptOperation(long operationId) {
+        return operationTracker.accept(operationId, System.currentTimeMillis()) == OperationDecision.ACCEPTED;
+    }
+
+    public long duplicateOperationRejections() {
+        return operationTracker.duplicateRejections();
+    }
+
     private boolean depositCursor(ServerPlayer player, boolean oneOnly) {
         ItemStack carried = getCarried();
         if (carried.isEmpty()) {
@@ -235,13 +263,15 @@ public final class StorageMenu extends AbstractCraftingMenu {
             return false;
         }
         int requested = oneOnly ? 1 : carried.getCount();
-        StorageInsertResult result = database.mutate(
-                player.getUUID(), data -> data.insert(carried.copyWithCount(requested), capacity()));
-        if (result.inserted() <= 0) {
-            sendCapacityStatus(player, result);
+        StorageTransactionResult result = database.mutate(
+                player.getUUID(),
+                data -> StorageTransactionService.insert(
+                        data, carried, requested, capacity(), StorageEndpoint.CURSOR, StorageEndpoint.STORAGE));
+        if (result.committed() <= 0) {
+            sendCapacityStatus(player, result.failureReason());
             return false;
         }
-        carried.shrink(Math.toIntExact(result.inserted()));
+        carried.shrink(Math.toIntExact(result.committed()));
         setCarried(carried.isEmpty() ? ItemStack.EMPTY : carried);
         player.playSound(SoundEvents.BUNDLE_INSERT, 0.6F, 1.0F);
         refreshPage();
@@ -266,31 +296,44 @@ public final class StorageMenu extends AbstractCraftingMenu {
         long accepted = directlyToInventory
                 ? inventorySpace(key.prototype())
                 : cursorSpace(key.prototype());
-        long requested = Math.min(desired, accepted);
-        if (requested <= 0) {
+        if (accepted <= 0) {
             sendStatus(player, false, "message.simpleplayerstorage.destination_full");
             return false;
         }
 
-        StorageExtractResult result = database.mutate(player.getUUID(), data -> data.extract(key, requested));
-        if (result.extracted() <= 0) {
+        StorageEndpoint destination = directlyToInventory ? StorageEndpoint.PLAYER_INVENTORY : StorageEndpoint.CURSOR;
+        StorageTransactionResult result = database.mutate(
+                player.getUUID(),
+                data -> StorageTransactionService.extract(
+                        data, key, desired, accepted, StorageEndpoint.STORAGE, destination));
+        if (result.committed() <= 0) {
             refreshPage();
             return false;
         }
+        ItemStack extracted = key.variant().toStack(Math.toIntExact(result.committed()));
         if (directlyToInventory) {
-            ItemStack extracted = result.stack();
             boolean inserted = playerInventory.add(extracted);
             if (!inserted || !extracted.isEmpty()) {
-                database.mutate(player.getUUID(), data -> data.insert(extracted.copy(), capacity()));
+                if (!extracted.isEmpty()) {
+                    database.mutate(
+                            player.getUUID(),
+                            data -> StorageTransactionService.insert(
+                                    data,
+                                    extracted.copy(),
+                                    extracted.getCount(),
+                                    capacity(),
+                                    StorageEndpoint.PLAYER_INVENTORY,
+                                    StorageEndpoint.STORAGE));
+                }
                 refreshPage();
                 return false;
             }
         } else {
             ItemStack carried = getCarried();
             if (carried.isEmpty()) {
-                setCarried(result.stack());
+                setCarried(extracted);
             } else {
-                carried.grow(Math.toIntExact(result.extracted()));
+                carried.grow(Math.toIntExact(result.committed()));
                 setCarried(carried);
             }
         }
@@ -326,8 +369,8 @@ public final class StorageMenu extends AbstractCraftingMenu {
         return space;
     }
 
-    private void sendCapacityStatus(ServerPlayer player, StorageInsertResult result) {
-        String key = switch (result.rejection()) {
+    private void sendCapacityStatus(ServerPlayer player, StorageRejection rejection) {
+        String key = switch (rejection) {
             case VARIANT_CAPACITY -> "message.simpleplayerstorage.variant_full";
             case TOTAL_CAPACITY -> "message.simpleplayerstorage.item_full";
             default -> "message.simpleplayerstorage.rejected";
@@ -401,9 +444,15 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (!isAllowedSource(serverPlayer, source)) {
                 continue;
             }
-            StorageInsertResult simulated = simulation.insert(source.copy(), capacity());
-            if (simulated.inserted() > 0) {
-                planned.put(inventoryIndex, Math.toIntExact(simulated.inserted()));
+            StorageTransactionResult simulated = StorageTransactionService.insert(
+                    simulation,
+                    source.copy(),
+                    source.getCount(),
+                    capacity(),
+                    StorageEndpoint.PLAYER_INVENTORY,
+                    StorageEndpoint.STORAGE);
+            if (simulated.committed() > 0) {
+                planned.put(inventoryIndex, Math.toIntExact(simulated.committed()));
             }
         }
 
@@ -414,10 +463,16 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (source.isEmpty() || source.getCount() < plan.getValue()) {
                 continue;
             }
-            StorageInsertResult committed = database.mutate(
+            StorageTransactionResult committed = database.mutate(
                     serverPlayer.getUUID(),
-                    data -> data.insert(source.copyWithCount(plan.getValue()), capacity()));
-            if (committed.inserted() != plan.getValue()) {
+                    data -> StorageTransactionService.insert(
+                            data,
+                            source,
+                            plan.getValue(),
+                            capacity(),
+                            StorageEndpoint.PLAYER_INVENTORY,
+                            StorageEndpoint.STORAGE));
+            if (committed.committed() != plan.getValue()) {
                 continue;
             }
             variants.add(StoredVariantKey.of(source));
@@ -448,9 +503,15 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (source.isEmpty() || !StoredVariantKey.of(source).equals(selectedKey)) {
                 continue;
             }
-            StorageInsertResult simulated = simulation.insert(source.copy(), capacity());
-            if (simulated.inserted() > 0) {
-                planned.put(inventoryIndex, Math.toIntExact(simulated.inserted()));
+            StorageTransactionResult simulated = StorageTransactionService.insert(
+                    simulation,
+                    source.copy(),
+                    source.getCount(),
+                    capacity(),
+                    StorageEndpoint.PLAYER_INVENTORY,
+                    StorageEndpoint.STORAGE);
+            if (simulated.committed() > 0) {
+                planned.put(inventoryIndex, Math.toIntExact(simulated.committed()));
             }
         }
         long deposited = 0;
@@ -459,10 +520,16 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (source.isEmpty() || source.getCount() < plan.getValue()) {
                 continue;
             }
-            StorageInsertResult committed = database.mutate(
+            StorageTransactionResult committed = database.mutate(
                     serverPlayer.getUUID(),
-                    data -> data.insert(source.copyWithCount(plan.getValue()), capacity()));
-            if (committed.inserted() == plan.getValue()) {
+                    data -> StorageTransactionService.insert(
+                            data,
+                            source,
+                            plan.getValue(),
+                            capacity(),
+                            StorageEndpoint.PLAYER_INVENTORY,
+                            StorageEndpoint.STORAGE));
+            if (committed.committed() == plan.getValue()) {
                 source.shrink(plan.getValue());
                 deposited += plan.getValue();
             }
@@ -488,11 +555,18 @@ public final class StorageMenu extends AbstractCraftingMenu {
                 craftSlots.setItem(slot, ItemStack.EMPTY);
                 continue;
             }
-            StorageInsertResult result = database.mutate(
-                    serverPlayer.getUUID(), data -> data.insert(stack.copy(), capacity()));
-            if (result.inserted() > 0) {
-                stack.shrink(Math.toIntExact(result.inserted()));
-                stored += result.inserted();
+            StorageTransactionResult result = database.mutate(
+                    serverPlayer.getUUID(),
+                    data -> StorageTransactionService.insert(
+                            data,
+                            stack,
+                            stack.getCount(),
+                            capacity(),
+                            StorageEndpoint.CRAFTING_GRID,
+                            StorageEndpoint.STORAGE));
+            if (result.committed() > 0) {
+                stack.shrink(Math.toIntExact(result.committed()));
+                stored += result.committed();
             }
             if (!stack.isEmpty()) {
                 playerInventory.placeItemBackInInventory(stack);
@@ -599,12 +673,19 @@ public final class StorageMenu extends AbstractCraftingMenu {
             if (!isAllowedSource(serverPlayer, source)) {
                 return ItemStack.EMPTY;
             }
-            StorageInsertResult result = database.mutate(
-                    serverPlayer.getUUID(), data -> data.insert(source.copy(), capacity()));
-            if (result.inserted() <= 0) {
+            StorageTransactionResult result = database.mutate(
+                    serverPlayer.getUUID(),
+                    data -> StorageTransactionService.insert(
+                            data,
+                            source,
+                            source.getCount(),
+                            capacity(),
+                            StorageEndpoint.PLAYER_SLOT,
+                            StorageEndpoint.STORAGE));
+            if (result.committed() <= 0) {
                 return ItemStack.EMPTY;
             }
-            source.shrink(Math.toIntExact(result.inserted()));
+            source.shrink(Math.toIntExact(result.committed()));
             slot.setChanged();
             refreshPage();
             return original;
@@ -734,10 +815,17 @@ public final class StorageMenu extends AbstractCraftingMenu {
                 if (key == null || !craftSlots.getItem(index).isEmpty()) {
                     continue;
                 }
-                StorageExtractResult refill = database.mutate(
-                        serverPlayer.getUUID(), data -> data.extract(key, 1));
-                if (refill.extracted() == 1) {
-                    craftSlots.setItem(index, refill.stack());
+                StorageTransactionResult refill = database.mutate(
+                        serverPlayer.getUUID(),
+                        data -> StorageTransactionService.extract(
+                                data,
+                                key,
+                                1,
+                                1,
+                                StorageEndpoint.STORAGE,
+                                StorageEndpoint.CRAFTING_GRID));
+                if (refill.committed() == 1) {
+                    craftSlots.setItem(index, key.variant().toStack(1));
                 }
             }
             refreshPage();

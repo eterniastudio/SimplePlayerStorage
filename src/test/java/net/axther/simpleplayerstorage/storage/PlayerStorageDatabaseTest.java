@@ -2,6 +2,7 @@ package net.axther.simpleplayerstorage.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -73,5 +74,58 @@ class PlayerStorageDatabaseTest {
         PlayerStorageDatabase decoded = PlayerStorageDatabase.CODEC.parse(ops, encoded).getOrThrow();
 
         assertEquals(17, decoded.getOrCreate(playerId).totalItems());
+    }
+
+    @Test
+    void versionOneRecordMigratesToVersionTwoWithoutChangingItems() {
+        UUID playerId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        PlayerStorageData legacyData = new PlayerStorageData(StorageTier.DIAMOND);
+        legacyData.insert(new ItemStack(Items.APPLE, 23));
+        var ops = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)
+                .createSerializationContext(JsonOps.INSTANCE);
+        JsonObject root = new JsonObject();
+        root.addProperty("dataVersion", 1);
+        JsonObject players = new JsonObject();
+        players.add(playerId.toString(), PlayerStorageData.CODEC.encodeStart(ops, legacyData).getOrThrow());
+        root.add("players", players);
+
+        PlayerStorageDatabase migrated = PlayerStorageDatabase.CODEC.parse(ops, root).getOrThrow();
+        JsonObject reencoded = PlayerStorageDatabase.CODEC
+                .encodeStart(ops, migrated)
+                .getOrThrow()
+                .getAsJsonObject();
+
+        assertEquals(2, reencoded.get("dataVersion").getAsInt());
+        assertEquals(StorageTier.DIAMOND, migrated.getOrCreate(playerId).tier());
+        assertEquals(23, migrated.getOrCreate(playerId).totalItems());
+        assertEquals(1, migrated.migrationReport().recordsMigrated());
+    }
+
+    @Test
+    void malformedEntryIsQuarantinedWhileValidEntriesRemainUsable() {
+        UUID playerId = UUID.fromString("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+        PlayerStorageData source = new PlayerStorageData();
+        source.insert(new ItemStack(Items.APPLE, 7));
+        source.insert(new ItemStack(Items.STONE, 9));
+        var ops = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)
+                .createSerializationContext(JsonOps.INSTANCE);
+        JsonObject record = PlayerStorageData.CODEC
+                .encodeStart(ops, source)
+                .getOrThrow()
+                .getAsJsonObject();
+        record.getAsJsonArray("entries").get(1).getAsJsonObject().addProperty("quantity", -99);
+        JsonObject players = new JsonObject();
+        players.add(playerId.toString(), record);
+        JsonObject root = new JsonObject();
+        root.addProperty("dataVersion", 1);
+        root.add("players", players);
+
+        PlayerStorageDatabase database = PlayerStorageDatabase.CODEC.parse(ops, root).getOrThrow();
+        PlayerStorageData recovered = database.getOrCreate(playerId);
+
+        assertEquals(7, recovered.totalItems());
+        assertEquals(1, recovered.occupiedVariants());
+        assertEquals(1, recovered.quarantinedEntryCount());
+        assertTrue(recovered.integrityReport(new StorageCapacity(64, 512)).repairRecommended());
     }
 }

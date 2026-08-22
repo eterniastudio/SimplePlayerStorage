@@ -54,7 +54,12 @@ public final class StorageNetworking {
         ServerPlayNetworking.registerGlobalReceiver(StorageActionRequest.TYPE, (request, context) -> {
             ServerPlayer player = context.player();
             if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
-                if (!menu.performAction(player, request.action(), request.pageIndex(), request.expectedRevision())) {
+                if (!menu.performAction(
+                        player,
+                        request.action(),
+                        request.pageIndex(),
+                        request.expectedRevision(),
+                        request.operationId())) {
                     logRejected(player, "invalid, stale, or inapplicable storage action");
                 }
             } else {
@@ -64,7 +69,8 @@ public final class StorageNetworking {
         ServerPlayNetworking.registerGlobalReceiver(FavoriteToggleRequest.TYPE, (request, context) -> {
             ServerPlayer player = context.player();
             if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
-                if (!menu.toggleFavorite(player, request.pageIndex(), request.expectedRevision())) {
+                if (!menu.toggleFavorite(
+                        player, request.pageIndex(), request.expectedRevision(), request.operationId())) {
                     logRejected(player, "invalid or stale favorite action");
                 }
             } else {

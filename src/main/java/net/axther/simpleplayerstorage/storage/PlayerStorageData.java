@@ -1,6 +1,8 @@
 package net.axther.simpleplayerstorage.storage;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.Dynamic;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -14,11 +16,16 @@ import java.util.Set;
 import net.minecraft.world.item.ItemStack;
 
 public final class PlayerStorageData {
+    private static final Codec<SerializedEntry> SERIALIZED_ENTRY_CODEC =
+            Codec.PASSTHROUGH.xmap(PlayerStorageData::decodeEntry, SerializedEntry::encode);
     public static final Codec<PlayerStorageData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     StorageTier.CODEC.optionalFieldOf("tier", StorageTier.BASIC).forGetter(PlayerStorageData::tier),
                     Codec.LONG.optionalFieldOf("revision", 0L).forGetter(PlayerStorageData::revision),
                     Codec.LONG.optionalFieldOf("depositSequence", 0L).forGetter(data -> data.depositSequence),
-                    StoredEntry.CODEC.listOf().optionalFieldOf("entries", List.of()).forGetter(PlayerStorageData::entries),
+                    SERIALIZED_ENTRY_CODEC
+                            .listOf()
+                            .optionalFieldOf("entries", List.of())
+                            .forGetter(PlayerStorageData::serializedEntries),
                     StoredVariantKey.CODEC
                             .listOf()
                             .optionalFieldOf("favorites", List.of())
@@ -27,10 +34,13 @@ public final class PlayerStorageData {
 
     private final Map<StoredVariantKey, StoredEntry> entries = new LinkedHashMap<>();
     private final Set<StoredVariantKey> favorites = new LinkedHashSet<>();
+    private final List<Dynamic<?>> quarantinedEntries = new ArrayList<>();
     private StorageTier tier;
     private long totalItems;
     private long revision;
     private long depositSequence;
+    private int duplicateEntriesMerged;
+    private int zeroEntriesRemoved;
 
     public PlayerStorageData() {
         this(StorageTier.BASIC);
@@ -213,24 +223,106 @@ public final class PlayerStorageData {
     }
 
     public PlayerStorageData copy() {
-        return restore(tier, revision, depositSequence, entries.values(), favorites);
+        PlayerStorageData copy = restore(
+                tier,
+                revision,
+                depositSequence,
+                entries.values().stream().map(SerializedEntry::valid).toList(),
+                favorites);
+        copy.quarantinedEntries.addAll(quarantinedEntries);
+        copy.duplicateEntriesMerged = duplicateEntriesMerged;
+        copy.zeroEntriesRemoved = zeroEntriesRemoved;
+        return copy;
     }
 
     public Set<StoredVariantKey> favorites() {
         return Collections.unmodifiableSet(favorites);
     }
 
+    public int quarantinedEntryCount() {
+        return quarantinedEntries.size();
+    }
+
+    public StorageIntegrityReport integrityReport(StorageCapacity capacity) {
+        long recalculated = 0;
+        for (StoredEntry entry : entries.values()) {
+            recalculated = Math.addExact(recalculated, entry.quantity());
+        }
+        int invalidQuantities = zeroEntriesRemoved + quarantinedEntries.size();
+        return new StorageIntegrityReport(
+                PlayerStorageDatabase.DATA_VERSION,
+                entries.size(),
+                totalItems,
+                recalculated,
+                duplicateEntriesMerged,
+                invalidQuantities,
+                quarantinedEntries.size(),
+                isOverCapacity(capacity),
+                quarantinedEntries.size(),
+                totalItems != recalculated
+                        || duplicateEntriesMerged > 0
+                        || zeroEntriesRemoved > 0
+                        || !quarantinedEntries.isEmpty());
+    }
+
+    public boolean acknowledgeSafeIntegrityRepairs() {
+        if (duplicateEntriesMerged == 0 && zeroEntriesRemoved == 0) {
+            return false;
+        }
+        duplicateEntriesMerged = 0;
+        zeroEntriesRemoved = 0;
+        revision++;
+        return true;
+    }
+
+    void ensureRevisionAfter(long previousRevision) {
+        revision = Math.max(revision, Math.addExact(previousRevision, 1));
+    }
+
+    private List<SerializedEntry> serializedEntries() {
+        List<SerializedEntry> serialized = new ArrayList<>(entries.size() + quarantinedEntries.size());
+        entries.values().forEach(entry -> serialized.add(SerializedEntry.valid(entry)));
+        quarantinedEntries.forEach(dynamic -> serialized.add(SerializedEntry.malformed(dynamic)));
+        return serialized;
+    }
+
+    private static SerializedEntry decodeEntry(Dynamic<?> dynamic) {
+        try {
+            return StoredEntry.CODEC
+                    .parse(dynamic)
+                    .result()
+                    .map(entry -> SerializedEntry.valid(entry, dynamic))
+                    .orElseGet(() -> SerializedEntry.malformed(dynamic));
+        } catch (RuntimeException exception) {
+            return SerializedEntry.malformed(dynamic);
+        }
+    }
+
     static PlayerStorageData restore(
             StorageTier tier,
             long revision,
             long depositSequence,
-            Collection<StoredEntry> restoredEntries,
+            Collection<SerializedEntry> restoredEntries,
             Collection<StoredVariantKey> restoredFavorites) {
         PlayerStorageData data = new PlayerStorageData(tier);
         data.revision = Math.max(0, revision);
         data.depositSequence = Math.max(0, depositSequence);
-        for (StoredEntry entry : restoredEntries) {
-            if (entry != null && entry.quantity() > 0) {
+        for (SerializedEntry serialized : restoredEntries) {
+            if (serialized == null || serialized.entry() == null) {
+                if (serialized != null && serialized.original() != null) {
+                    data.quarantinedEntries.add(serialized.original());
+                }
+                continue;
+            }
+            StoredEntry entry = serialized.entry();
+            if (entry.quantity() == 0) {
+                data.zeroEntriesRemoved++;
+                continue;
+            }
+            if (entry.quantity() > 0) {
+                if (data.entries.containsKey(entry.variant())) {
+                    data.duplicateEntriesMerged++;
+                }
                 data.entries.merge(
                         entry.variant(),
                         entry,
@@ -244,5 +336,26 @@ public final class PlayerStorageData {
         }
         data.favorites.addAll(restoredFavorites);
         return data;
+    }
+
+    private record SerializedEntry(StoredEntry entry, Dynamic<?> original) {
+        private static SerializedEntry valid(StoredEntry entry) {
+            return new SerializedEntry(entry, null);
+        }
+
+        private static SerializedEntry valid(StoredEntry entry, Dynamic<?> original) {
+            return new SerializedEntry(entry, original);
+        }
+
+        private static SerializedEntry malformed(Dynamic<?> original) {
+            return new SerializedEntry(null, original);
+        }
+
+        private Dynamic<?> encode() {
+            if (entry == null) {
+                return original;
+            }
+            return new Dynamic<>(JsonOps.INSTANCE, StoredEntry.CODEC.encodeStart(JsonOps.INSTANCE, entry).getOrThrow());
+        }
     }
 }

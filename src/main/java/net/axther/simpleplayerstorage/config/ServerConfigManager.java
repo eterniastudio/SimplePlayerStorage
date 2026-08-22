@@ -16,6 +16,7 @@ import java.util.EnumMap;
 import net.fabricmc.loader.api.FabricLoader;
 import net.axther.simpleplayerstorage.storage.StorageCapacity;
 import net.axther.simpleplayerstorage.storage.StorageTier;
+import net.axther.simpleplayerstorage.automation.PickupMode;
 import org.slf4j.Logger;
 
 public final class ServerConfigManager {
@@ -82,7 +83,26 @@ public final class ServerConfigManager {
                 integer(root, "maximumSearchLength", defaults.maximumSearchLength()),
                 integer(root, "maximumSerializedVariantBytes", defaults.maximumSerializedVariantBytes()),
                 integer(root, "operatorPermissionLevel", defaults.operatorPermissionLevel()),
-                bool(root, "logRejectedPackets", defaults.logRejectedPackets()));
+                bool(root, "logRejectedPackets", defaults.logRejectedPackets()),
+                bool(root, "enableAutomaticPickup", defaults.enableAutomaticPickup()),
+                pickupMode(root, "defaultAutomaticPickupMode", defaults.defaultAutomaticPickupMode()),
+                integer(root, "maximumDepositRulesPerPlayer", defaults.maximumDepositRulesPerPlayer()),
+                bool(root, "enableHotbarRefill", defaults.enableHotbarRefill()),
+                integer(root, "maximumRefillRulesPerPlayer", defaults.maximumRefillRulesPerPlayer()),
+                bool(root, "enableCraftingFromStorage", defaults.enableCraftingFromStorage()),
+                integer(root, "batchCraftLimit", defaults.batchCraftLimit()),
+                bool(root, "enableBackups", defaults.enableBackups()),
+                longValue(root, "backupIntervalMinutes", defaults.backupIntervalMinutes()),
+                integer(root, "backupRetentionCount", defaults.backupRetentionCount()),
+                bool(root, "backupCompression", defaults.backupCompression()),
+                integer(root, "maximumOperationIdsRetained", defaults.maximumOperationIdsRetained()),
+                longValue(root, "operationIdExpirationMillis", defaults.operationIdExpirationMillis()),
+                integer(root, "maximumBulkSelectionSize", defaults.maximumBulkSelectionSize()),
+                integer(root, "maximumQueryComplexity", defaults.maximumQueryComplexity()),
+                integer(root, "maximumEntrySearchIndexBytes", defaults.maximumEntrySearchIndexBytes()),
+                bool(root, "enableStatistics", defaults.enableStatistics()),
+                bool(root, "enableDiagnosticLogging", defaults.enableDiagnosticLogging()),
+                longValue(root, "capacityFeedbackRateLimitMillis", defaults.capacityFeedbackRateLimitMillis()));
         if (!toJson(parsed).equals(root)) {
             LOGGER.warn("Repaired missing or invalid values in {}", PATH);
         }
@@ -118,6 +138,14 @@ public final class ServerConfigManager {
         }
     }
 
+    private static PickupMode pickupMode(JsonObject root, String key, PickupMode fallback) {
+        try {
+            return root.has(key) ? PickupMode.byName(root.get(key).getAsString()) : fallback;
+        } catch (RuntimeException exception) {
+            return fallback;
+        }
+    }
+
     private static void write(ServerConfig config) {
         try {
             Files.createDirectories(PATH.getParent());
@@ -147,6 +175,25 @@ public final class ServerConfigManager {
         root.addProperty("maximumSerializedVariantBytes", config.maximumSerializedVariantBytes());
         root.addProperty("operatorPermissionLevel", config.operatorPermissionLevel());
         root.addProperty("logRejectedPackets", config.logRejectedPackets());
+        root.addProperty("enableAutomaticPickup", config.enableAutomaticPickup());
+        root.addProperty("defaultAutomaticPickupMode", config.defaultAutomaticPickupMode().serializedName());
+        root.addProperty("maximumDepositRulesPerPlayer", config.maximumDepositRulesPerPlayer());
+        root.addProperty("enableHotbarRefill", config.enableHotbarRefill());
+        root.addProperty("maximumRefillRulesPerPlayer", config.maximumRefillRulesPerPlayer());
+        root.addProperty("enableCraftingFromStorage", config.enableCraftingFromStorage());
+        root.addProperty("batchCraftLimit", config.batchCraftLimit());
+        root.addProperty("enableBackups", config.enableBackups());
+        root.addProperty("backupIntervalMinutes", config.backupIntervalMinutes());
+        root.addProperty("backupRetentionCount", config.backupRetentionCount());
+        root.addProperty("backupCompression", config.backupCompression());
+        root.addProperty("maximumOperationIdsRetained", config.maximumOperationIdsRetained());
+        root.addProperty("operationIdExpirationMillis", config.operationIdExpirationMillis());
+        root.addProperty("maximumBulkSelectionSize", config.maximumBulkSelectionSize());
+        root.addProperty("maximumQueryComplexity", config.maximumQueryComplexity());
+        root.addProperty("maximumEntrySearchIndexBytes", config.maximumEntrySearchIndexBytes());
+        root.addProperty("enableStatistics", config.enableStatistics());
+        root.addProperty("enableDiagnosticLogging", config.enableDiagnosticLogging());
+        root.addProperty("capacityFeedbackRateLimitMillis", config.capacityFeedbackRateLimitMillis());
         return root;
     }
 }

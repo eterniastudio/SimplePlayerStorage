@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 
 /** Server-owned, UUID-keyed storage shared by every dimension. */
 public final class PlayerStorageDatabase extends SavedData {
-    public static final int DATA_VERSION = 1;
+    public static final int DATA_VERSION = 2;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Codec<SerializedRecord> SERIALIZED_RECORD_CODEC = Codec.PASSTHROUGH.xmap(
             dynamic -> PlayerStorageData.CODEC
@@ -31,7 +31,7 @@ public final class PlayerStorageDatabase extends SavedData {
             Codec.unboundedMap(Codec.STRING, SERIALIZED_RECORD_CODEC);
 
     public static final Codec<PlayerStorageDatabase> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-                    Codec.INT.optionalFieldOf("dataVersion", DATA_VERSION).forGetter(database -> DATA_VERSION),
+                    Codec.INT.optionalFieldOf("dataVersion", 1).forGetter(database -> DATA_VERSION),
                     PLAYER_MAP_CODEC
                             .optionalFieldOf("players", Map.of())
                             .forGetter(PlayerStorageDatabase::serializedRecords))
@@ -44,6 +44,7 @@ public final class PlayerStorageDatabase extends SavedData {
 
     private final Map<UUID, PlayerStorageData> players = new LinkedHashMap<>();
     private final Map<String, Dynamic<?>> malformedRecords = new LinkedHashMap<>();
+    private StorageMigrationReport migrationReport = StorageMigrationReport.empty();
 
     public PlayerStorageDatabase() {}
 
@@ -63,23 +64,65 @@ public final class PlayerStorageDatabase extends SavedData {
                 database.players.put(playerId, entry.getValue().data());
             }
         }
+        int quarantinedEntries = database.players.values().stream()
+                .mapToInt(PlayerStorageData::quarantinedEntryCount)
+                .sum();
         if (dataVersion > DATA_VERSION) {
             LOGGER.warn(
                     "SimplePlayerStorage data version {} is newer than supported version {}; preserving decoded records",
                     dataVersion,
                     DATA_VERSION);
+            database.migrationReport = new StorageMigrationReport(
+                    records.size(), 0, 0, database.malformedRecords.size(), quarantinedEntries);
         } else if (dataVersion < DATA_VERSION) {
             migrate(dataVersion, database);
+        } else {
+            database.migrationReport = new StorageMigrationReport(
+                    records.size(), 0, database.players.size(), database.malformedRecords.size(), quarantinedEntries);
         }
+        StorageMigrationReport report = database.migrationReport;
+        LOGGER.info(
+                "SimplePlayerStorage migration report: checked={}, migrated={}, current={}, failed={}, quarantinedEntries={}",
+                report.recordsChecked(),
+                report.recordsMigrated(),
+                report.recordsAlreadyCurrent(),
+                report.recordsFailed(),
+                report.entriesQuarantined());
         return database;
     }
 
     private static void migrate(int dataVersion, PlayerStorageDatabase database) {
+        int version = dataVersion;
+        while (version < DATA_VERSION) {
+            switch (version) {
+                case 1 -> version = 2;
+                default -> {
+                    LOGGER.error("No SimplePlayerStorage migration path from data version {}", version);
+                    database.migrationReport = new StorageMigrationReport(
+                            database.players.size() + database.malformedRecords.size(),
+                            0,
+                            0,
+                            database.players.size() + database.malformedRecords.size(),
+                            database.players.values().stream()
+                                    .mapToInt(PlayerStorageData::quarantinedEntryCount)
+                                    .sum());
+                    return;
+                }
+            }
+        }
         LOGGER.info(
                 "Migrating {} SimplePlayerStorage player records from data version {} to {}",
                 database.players.size(),
                 dataVersion,
                 DATA_VERSION);
+        database.migrationReport = new StorageMigrationReport(
+                database.players.size() + database.malformedRecords.size(),
+                database.players.size(),
+                0,
+                database.malformedRecords.size(),
+                database.players.values().stream()
+                        .mapToInt(PlayerStorageData::quarantinedEntryCount)
+                        .sum());
     }
 
     private void retainMalformed(String key, Dynamic<?> original, String reason) {
@@ -148,10 +191,23 @@ public final class PlayerStorageDatabase extends SavedData {
         return malformedRecords.size();
     }
 
+    public StorageMigrationReport migrationReport() {
+        return migrationReport;
+    }
+
     public void clear(UUID playerId) {
         if (players.remove(playerId) != null) {
             setDirty();
         }
+    }
+
+    public PlayerStorageData replace(UUID playerId, PlayerStorageData replacement) {
+        PlayerStorageData current = getOrCreate(playerId);
+        PlayerStorageData safeCopy = replacement.copy();
+        safeCopy.ensureRevisionAfter(current.revision());
+        players.put(playerId, safeCopy);
+        setDirty();
+        return safeCopy;
     }
 
     private record SerializedRecord(PlayerStorageData data, Dynamic<?> original) {

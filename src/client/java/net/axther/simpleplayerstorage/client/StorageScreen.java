@@ -49,6 +49,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private int statusTicks;
     private boolean optionsOpen;
     private boolean draggingScrollbar;
+    private long nextOperationId = 1;
 
     public StorageScreen(StorageMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, 304, 238);
@@ -446,7 +447,11 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         if (index >= 0 && index < menu.page().entries().size()) {
             if (event.button() == 2) {
                 ClientPlayNetworking.send(new FavoriteToggleRequest(
-                        menu.containerId, menu.sessionNonce(), menu.page().revision(), index));
+                        menu.containerId,
+                        menu.sessionNonce(),
+                        menu.page().revision(),
+                        nextOperationId(),
+                        index));
                 return true;
             }
             StorageAction action = actionFor(event);
@@ -504,6 +509,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                     menu.containerId,
                     menu.sessionNonce(),
                     menu.page().revision(),
+                    nextOperationId(),
                     pageIndex,
                     action.ordinal()));
         }
@@ -535,6 +541,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                     menu.containerId,
                     menu.sessionNonce(),
                     menu.page().revision(),
+                    nextOperationId(),
                     slotId,
                     StorageAction.DEPOSIT_ALL_MATCHING_FROM_SLOT.ordinal()));
             return;
@@ -548,6 +555,10 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                         window, com.mojang.blaze3d.platform.InputConstants.KEY_LCONTROL)
                 || com.mojang.blaze3d.platform.InputConstants.isKeyDown(
                         window, com.mojang.blaze3d.platform.InputConstants.KEY_RCONTROL);
+    }
+
+    private long nextOperationId() {
+        return nextOperationId++;
     }
 
     @Override
