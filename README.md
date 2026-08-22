@@ -101,9 +101,9 @@ The server stores one UUID-keyed database in global saved data, independent of p
 
 Exact Fabric `ItemVariant` identity includes the item and complete data components: damage, enchantments, names, potions, container contents, and modded components remain distinct. Nested containers are allowed by default and can be disabled. Component-rich variants are size-checked before insertion.
 
-Back up the entire world before changing mods or upgrading a production server. The storage database is part of world saved data and uses `dataVersion: 1`; malformed per-player records are logged and retained in recoverable raw form rather than crashing or silently deleting the whole database.
+Back up the entire world before changing mods or upgrading a production server. The storage database is part of world saved data and uses `dataVersion: 2`; malformed per-player records and entries are retained for recovery rather than crashing or silently deleting the whole database.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust model and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for completed and deferred scope.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust model, [API.md](API.md) for server integrations, and [PHASE_2_IMPLEMENTATION_PLAN.md](PHASE_2_IMPLEMENTATION_PLAN.md) for the Phase 2 audit and migration plan.
 
 ## Building and verification
 

@@ -11,6 +11,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.axther.simpleplayerstorage.api.internal.StorageExtensionRegistry;
 
 public final class DepositRuleEngine {
     private DepositRuleEngine() {}
@@ -102,6 +103,7 @@ public final class DepositRuleEngine {
             case CONTAINER_ITEM -> stack.has(DataComponents.CONTAINER) || stack.has(DataComponents.BUNDLE_CONTENTS);
             case FAVORITE -> context.favorite();
             case ALREADY_EXISTS -> context.alreadyExists();
+            case CUSTOM_PREDICATE -> StorageExtensionRegistry.matches(rule.operand(), stack);
         };
     }
 }

@@ -17,7 +17,8 @@ public enum RuleMatchType {
     CUSTOM_DATA,
     CONTAINER_ITEM,
     FAVORITE,
-    ALREADY_EXISTS;
+    ALREADY_EXISTS,
+    CUSTOM_PREDICATE;
 
     public static final Codec<RuleMatchType> CODEC =
             Codec.STRING.xmap(RuleMatchType::byName, value -> value.name().toLowerCase(Locale.ROOT));

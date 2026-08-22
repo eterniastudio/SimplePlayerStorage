@@ -16,6 +16,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.resources.Identifier;
+import net.axther.simpleplayerstorage.api.internal.StorageExtensionRegistry;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -71,5 +73,22 @@ class DepositRuleEngineTest {
                 new ItemStack(Items.STONE), storage, PickupMode.EXISTING_VARIANTS_ONLY, List.of(), RuleEvaluationContext.empty()));
         assertFalse(DepositRuleEngine.allowsAutomatic(
                 new ItemStack(Items.APPLE), storage, PickupMode.EXISTING_VARIANTS_ONLY, List.of(), RuleEvaluationContext.empty()));
+    }
+
+    @Test
+    void registeredCustomPredicateReceivesADefensiveStackAndOperand() {
+        Identifier id = Identifier.fromNamespaceAndPath("test", "apple_name");
+        StorageExtensionRegistry.registerRulePredicate(id, (stack, operand) -> {
+            stack.setCount(0);
+            return operand.equals("orchard") && stack.isEmpty();
+        });
+        ItemStack apple = new ItemStack(Items.APPLE, 5);
+        DepositRule rule = new DepositRule(
+                "custom", "External predicate", RuleMatchType.CUSTOM_PREDICATE,
+                "test:apple_name orchard", RuleAction.ALLOW, true, 0, true);
+
+        assertTrue(DepositRuleEngine.evaluate(
+                apple, List.of(rule), RuleEvaluationContext.empty(), DepositPolicy.MANUAL_DENY).allowed());
+        assertEquals(5, apple.getCount());
     }
 }

@@ -9,5 +9,6 @@ public enum StorageEndpoint {
     CRAFTING_GRID,
     PICKUP,
     REFILL,
-    UPGRADE
+    UPGRADE,
+    INTEGRATION
 }

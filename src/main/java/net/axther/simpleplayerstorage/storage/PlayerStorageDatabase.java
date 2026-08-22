@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.axther.simpleplayerstorage.api.internal.StorageApiChangeDispatcher;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import org.slf4j.Logger;
@@ -45,6 +46,7 @@ public final class PlayerStorageDatabase extends SavedData {
     private final Map<UUID, PlayerStorageData> players = new LinkedHashMap<>();
     private final Map<String, Dynamic<?>> malformedRecords = new LinkedHashMap<>();
     private StorageMigrationReport migrationReport = StorageMigrationReport.empty();
+    private transient MinecraftServer owner;
 
     public PlayerStorageDatabase() {}
 
@@ -141,7 +143,9 @@ public final class PlayerStorageDatabase extends SavedData {
     }
 
     public static PlayerStorageDatabase get(MinecraftServer server) {
-        return server.getDataStorage().computeIfAbsent(TYPE);
+        PlayerStorageDatabase database = server.getDataStorage().computeIfAbsent(TYPE);
+        database.owner = server;
+        return database;
     }
 
     public PlayerStorageData getOrCreate(UUID playerId) {
@@ -179,6 +183,7 @@ public final class PlayerStorageDatabase extends SavedData {
         T result = mutation.apply(data);
         if (data.revision() != revisionBefore) {
             setDirty();
+            StorageApiChangeDispatcher.fire(owner, playerId, revisionBefore);
         }
         return result;
     }
