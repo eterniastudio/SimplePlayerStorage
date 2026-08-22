@@ -27,12 +27,9 @@ This branch completes the Phase 2 production-hardening pass on the Minecraft 26.
 
 ## Verification executed
 
-- `clean build`: passed; 70 JUnit tests across 23 suites before the final bypass/rule additions.
-- Targeted final tests: automation rule toggles, bypass sequencing, mutation payloads, formatting, and literal translations passed.
-- `runGameTest`: dedicated Fabric server started with optional mods absent; all 4 required tests passed.
+- Final `clean build`: passed; formatting, translations/resources, reproducible archives, and 75 JUnit tests across 26 suites passed.
+- `runGameTest`: dedicated Fabric server started with optional mods absent; all 4 required tests passed after the final protocol changes.
 - `runClient`: reached and joined the integrated development world, loaded 1,589 recipes, migrated a saved v1 record to v2, and opened/closed storage without a crash. The process was intentionally stopped after smoke validation.
-
-The final clean build and GameTest run should be recorded in the PR check results after the last commit.
 
 ## Manual screenshot list
 
