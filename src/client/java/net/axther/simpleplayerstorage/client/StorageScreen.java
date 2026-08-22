@@ -58,6 +58,8 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private Component statusMessage = Component.empty();
     private int statusTicks;
     private boolean optionsOpen;
+    private boolean helpOpen;
+    private boolean statisticsOpen;
     private boolean draggingScrollbar;
     private long nextOperationId = 1;
     private EditBox exactAmountBox;
@@ -347,7 +349,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void createOptionButtons() {
-        for (int index = 0; index < 6; index++) {
+        for (int index = 0; index < 8; index++) {
             final int option = index;
             Button button = Button.builder(Component.empty(), input -> toggleClientOption(option))
                     .bounds(leftPos + GRID_X, topPos + GRID_Y + 1 + index * 15, COLUMNS * CELL, 14)
@@ -359,11 +361,20 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void toggleOptions() {
+        helpOpen = false;
+        statisticsOpen = false;
         optionsOpen = !optionsOpen;
         optionButtons.forEach(button -> button.visible = optionsOpen);
     }
 
     private void toggleClientOption(int option) {
+        if (option == 6 || option == 7) {
+            optionsOpen = false;
+            optionButtons.forEach(button -> button.visible = false);
+            helpOpen = option == 6;
+            statisticsOpen = option == 7;
+            return;
+        }
         if (option == 5) {
             int nextMode = (menu.page().pickupModeOrdinal() + 1) % PickupMode.values().length;
             if (ClientPlayNetworking.canSend(PickupModeRequest.TYPE)) {
@@ -416,7 +427,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void updateOptionLabels() {
-        if (optionButtons.size() != 6) {
+        if (optionButtons.size() != 8) {
             return;
         }
         ClientConfig config = ClientConfigManager.get();
@@ -430,6 +441,8 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         optionButtons.get(5).setMessage(Component.translatable(
                 "option.simpleplayerstorage.pickup_mode",
                 Component.translatable("pickup_mode.simpleplayerstorage." + mode.serializedName())));
+        optionButtons.get(6).setMessage(Component.translatable("screen.simpleplayerstorage.help"));
+        optionButtons.get(7).setMessage(Component.translatable("screen.simpleplayerstorage.statistics"));
     }
 
     private Component optionLabel(String option, boolean enabled) {
@@ -546,8 +559,14 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                     leftPos + GRID_X,
                     topPos + GRID_Y,
                     leftPos + GRID_X + COLUMNS * CELL,
-                    topPos + GRID_Y + 76,
+                    topPos + GRID_Y + 122,
                     0xEE2B2B2F);
+        }
+        if (helpOpen) {
+            extractHelpPanel(graphics);
+        }
+        if (statisticsOpen) {
+            extractStatisticsPanel(graphics);
         }
         if (exactPageIndex >= 0) {
             graphics.fill(
@@ -566,7 +585,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     }
 
     private void extractVirtualGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        if (optionsOpen || exactPageIndex >= 0) {
+        if (optionsOpen || helpOpen || statisticsOpen || exactPageIndex >= 0) {
             return;
         }
         List<StoragePageEntry> entries = menu.page().entries();
@@ -679,6 +698,11 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         }
         if (optionsOpen) {
             return super.mouseClicked(event, doubleClick);
+        }
+        if (helpOpen || statisticsOpen) {
+            helpOpen = false;
+            statisticsOpen = false;
+            return true;
         }
         if (isOverScrollbar(event.x(), event.y()) && event.button() == 0) {
             draggingScrollbar = true;
@@ -835,6 +859,11 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if ((helpOpen || statisticsOpen) && event.isEscape()) {
+            helpOpen = false;
+            statisticsOpen = false;
+            return true;
+        }
         if (exactPageIndex >= 0 && event.isEscape()) {
             closeExactWithdrawal();
             return true;
@@ -845,6 +874,56 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             return true;
         }
         return super.keyPressed(event);
+    }
+
+    private void extractHelpPanel(GuiGraphicsExtractor graphics) {
+        extractPanelBackground(graphics);
+        String[] keys = {
+            "help.simpleplayerstorage.withdraw",
+            "help.simpleplayerstorage.exact",
+            "help.simpleplayerstorage.selection",
+            "help.simpleplayerstorage.favorite",
+            "help.simpleplayerstorage.deposit",
+            "help.simpleplayerstorage.search",
+            "help.simpleplayerstorage.crafting",
+            "help.simpleplayerstorage.close"
+        };
+        for (int line = 0; line < keys.length; line++) {
+            graphics.text(font, Component.translatable(keys[line]),
+                    leftPos + GRID_X + 5, topPos + GRID_Y + 3 + line * 9, 0xFFFFFFFF, false);
+        }
+    }
+
+    private void extractStatisticsPanel(GuiGraphicsExtractor graphics) {
+        extractPanelBackground(graphics);
+        var statistics = menu.page().statistics();
+        Component[] lines = {
+            Component.translatable("statistics.simpleplayerstorage.deposited", statistics.totalDeposited()),
+            Component.translatable("statistics.simpleplayerstorage.withdrawn", statistics.totalWithdrawn()),
+            Component.translatable("statistics.simpleplayerstorage.pickup", statistics.itemsMovedByAutoPickup()),
+            Component.translatable("statistics.simpleplayerstorage.refill", statistics.itemsMovedByRefill()),
+            Component.translatable("statistics.simpleplayerstorage.crafts", statistics.craftingOperationsCompleted()),
+            Component.translatable("statistics.simpleplayerstorage.transactions", statistics.transactionCount()),
+            Component.translatable("statistics.simpleplayerstorage.first", formatTimestamp(statistics.firstStorageUseEpochMillis())),
+            Component.translatable("statistics.simpleplayerstorage.last", formatTimestamp(statistics.lastStorageActivityEpochMillis()))
+        };
+        for (int line = 0; line < lines.length; line++) {
+            graphics.text(font, lines[line], leftPos + GRID_X + 5,
+                    topPos + GRID_Y + 3 + line * 9, 0xFFFFFFFF, false);
+        }
+    }
+
+    private void extractPanelBackground(GuiGraphicsExtractor graphics) {
+        graphics.fill(leftPos + GRID_X, topPos + GRID_Y,
+                leftPos + GRID_X + COLUMNS * CELL, topPos + GRID_Y + 76, 0xF02B2B2F);
+    }
+
+    private String formatTimestamp(long epochMillis) {
+        if (epochMillis <= 0) {
+            return "—";
+        }
+        return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .format(java.time.Instant.ofEpochMilli(epochMillis).atZone(java.time.ZoneId.systemDefault()));
     }
 
     private int virtualIndex(double mouseX, double mouseY) {

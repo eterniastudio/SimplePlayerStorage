@@ -10,14 +10,28 @@ public record ClientConfig(
         boolean favoritePrioritization,
         boolean searchAutofocus,
         StorageSortMode sortMode,
-        boolean sortAscending) {
+        boolean sortAscending,
+        StorageTab defaultStorageTab,
+        boolean rememberLastTab,
+        boolean searchHistory,
+        boolean searchSuggestions,
+        boolean exactCountDisplay,
+        boolean recentItemPrioritization,
+        boolean reducedAnimations,
+        boolean interfaceSounds,
+        boolean confirmLargeWithdrawals,
+        boolean confirmLargeBulkActions,
+        boolean detailsPanelVisible) {
     public ClientConfig {
         defaultVisibleRows = Math.clamp(defaultVisibleRows, 2, 4);
         sortMode = sortMode == null ? StorageSortMode.NAME : sortMode;
+        defaultStorageTab = defaultStorageTab == null ? StorageTab.STORAGE : defaultStorageTab;
     }
 
     public static ClientConfig defaults() {
-        return new ClientConfig(false, true, true, 4, true, true, StorageSortMode.NAME, true);
+        return new ClientConfig(
+                false, true, true, 4, true, true, StorageSortMode.NAME, true,
+                StorageTab.STORAGE, true, true, true, true, false, false, true, true, true, true);
     }
 
     public ClientConfig withSort(StorageSortMode mode, boolean ascending) {
@@ -29,7 +43,18 @@ public record ClientConfig(
                 favoritePrioritization,
                 searchAutofocus,
                 mode,
-                ascending);
+                ascending,
+                defaultStorageTab,
+                rememberLastTab,
+                searchHistory,
+                searchSuggestions,
+                exactCountDisplay,
+                recentItemPrioritization,
+                reducedAnimations,
+                interfaceSounds,
+                confirmLargeWithdrawals,
+                confirmLargeBulkActions,
+                detailsPanelVisible);
     }
 
     public ClientConfig withVisibleRows(int rows) {
@@ -41,7 +66,18 @@ public record ClientConfig(
                 favoritePrioritization,
                 searchAutofocus,
                 sortMode,
-                sortAscending);
+                sortAscending,
+                defaultStorageTab,
+                rememberLastTab,
+                searchHistory,
+                searchSuggestions,
+                exactCountDisplay,
+                recentItemPrioritization,
+                reducedAnimations,
+                interfaceSounds,
+                confirmLargeWithdrawals,
+                confirmLargeBulkActions,
+                detailsPanelVisible);
     }
 
     public ClientConfig withOptions(
@@ -58,6 +94,17 @@ public record ClientConfig(
                 prioritize,
                 autofocus,
                 sortMode,
-                sortAscending);
+                sortAscending,
+                defaultStorageTab,
+                rememberLastTab,
+                searchHistory,
+                searchSuggestions,
+                exactCountDisplay,
+                recentItemPrioritization,
+                reducedAnimations,
+                interfaceSounds,
+                confirmLargeWithdrawals,
+                confirmLargeBulkActions,
+                detailsPanelVisible);
     }
 }
