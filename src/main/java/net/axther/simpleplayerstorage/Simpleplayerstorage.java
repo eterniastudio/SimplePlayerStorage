@@ -8,6 +8,7 @@ import net.axther.simpleplayerstorage.command.StorageCommands;
 import net.fabricmc.api.ModInitializer;
 import net.axther.simpleplayerstorage.automation.RefillManager;
 import net.minecraft.resources.Identifier;
+import net.axther.simpleplayerstorage.compat.CompatibilityManager;
 
 public class Simpleplayerstorage implements ModInitializer {
     public static final String MOD_ID = "simpleplayerstorage";
@@ -19,6 +20,7 @@ public class Simpleplayerstorage implements ModInitializer {
     @Override
     public void onInitialize() {
         ServerConfigManager.load();
+        CompatibilityManager.initialize();
         ModItems.register();
         ModMenus.register();
         StorageNetworking.register();
