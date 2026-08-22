@@ -12,7 +12,7 @@ This is an unofficial spiritual successor to [KidsDontPlay/PlayerStorage](https:
 - Java 25
 - No Cloth Config, Mod Menu, EMI, or REI dependency
 
-Install Fabric Loader and Fabric API, then place the built `simpleplayerstorage-1.0.0.jar` in the `mods` directory on both the server and every connecting client.
+Install Fabric Loader and Fabric API, then place `simpleplayerstorage-1.1.0.jar` in the `mods` directory on the server and connecting clients.
 
 ## Using storage
 
@@ -36,8 +36,9 @@ Both limits apply independently. Matching items can still enter when the variant
 |---|---|
 | Left-click stored entry | Withdraw one vanilla stack to cursor |
 | Right-click stored entry | Withdraw half a stack, rounded up |
-| Ctrl-click stored entry | Withdraw one item |
-| Shift + withdrawal | Send accepted items directly to inventory |
+| Ctrl + left-click stored entry | Toggle bulk selection |
+| Ctrl + right-click stored entry | Withdraw one item |
+| Shift + right-click stored entry | Open exact-amount withdrawal |
 | Left-click grid while carrying a stack | Deposit as much as fits |
 | Right-click grid while carrying a stack | Deposit one item |
 | Shift-click a player inventory slot | Deposit that slot |
@@ -47,7 +48,7 @@ Both limits apply independently. Matching items can still enter when the variant
 
 **Deposit Inventory** moves the main 27 slots. Shift-click includes the hotbar. A server can configure normal clicks to include the hotbar too. Armor, offhand, crafting, and upgrade slots are excluded from bulk deposit.
 
-The crafting result is calculated by the logical server. Recipe remainders use vanilla behavior, exact consumed variants can refill from digital storage, and **Clear Crafting Grid** returns ingredients to storage, then inventory, then safely drops only as a last fallback.
+The logical server calculates crafting. Exact consumed variants refill from inventory then storage. The `1`, `S`, and `M` controls craft once, one output stack, or the configured maximum; cycle `C/I/S` for cursor, inventory, or storage output. Each iteration revalidates the recipe and destination, while vanilla remainder behavior is preserved.
 
 ### Search and sorting
 
@@ -58,8 +59,17 @@ Search is case-insensitive and live-filtered:
 - `@namespace` — match a mod namespace.
 - `#text` — match tooltip text.
 - `$tag` — match an item tag identifier.
+- `id:minecraft:apple`, `mod:minecraft`, `tag:minecraft:foods` — structured filters.
+- `count:>64`, `is:favorite`, `has:custom_data` — quantity, state, and component filters.
+- `sort:count order:desc` — inline server-side ordering.
 
-The left rail changes visible rows, cycles name/quantity/namespace/recent sorting, reverses direction, filters favorites, and opens client options. Sort mode and direction persist in the client profile. Right-click the search field to clear it; Escape unfocuses search before closing the screen.
+The left rail changes rows, sorting, direction, and favorite filtering. The gear panel links to settings, controls help, and live local statistics.
+
+## Automation and rules
+
+Deposit rules support exact variants, identifiers, tags, namespaces, names/tooltips, component traits, favorites, and existing variants. Rules have allow/deny actions, priority, enable state, and stop-processing behavior; explicit denies win. Automatic pickup can be off, existing variants only, rule matches only, or all eligible items, and routes only the storage-accepted portion.
+
+Hotbar refill is off by default and server controlled. Saved slot templates support exact item/components or tags, thresholds, targets, cooldowns, and recursion protection. Armor, crafting, upgrade, arbitrary container, and unknown mod equipment slots are excluded.
 
 ## Upgrades and recipes
 
@@ -74,9 +84,9 @@ Recipes are ordinary data-pack JSON under `data/simpleplayerstorage/recipe` and 
 
 ## Configuration
 
-Server settings are generated at `config/simpleplayerstorage-server.json`. They cover per-tier capacities, opening policy, vanilla-inventory replacement policy, nested containers, deposit-all hotbar behavior, crafting refill, favorites, search length, serialized variant size, operator permission level, and rejected-packet logging.
+Server settings are generated at `config/simpleplayerstorage-server.json`. They cover capacities, policies, automation/rule limits, batch crafting, backups/retention/interval, replay bounds, bulk/query/index limits, statistics, diagnostics, and feedback rate limits.
 
-Client settings are generated at `config/simpleplayerstorage-client.json` and are also available from the gear button in storage. They cover inventory replacement, session search memory, compact counts, visible rows, favorite priority, search autofocus, and persisted sort preferences.
+Client settings cover tabs, search history/suggestions, exact/compact counts, favorite/recent priority, reduced animation, sounds, autofocus, large-action confirmations, rows, details, and inventory replacement. Unknown fields survive rewrites when practical; malformed files are retained as timestamped backups.
 
 Invalid server values are repaired and rewritten. A malformed server config is retained as a timestamped `.bak` file before defaults are used. Run `/simpleplayerstorage reload` after editing safe server settings.
 
@@ -90,6 +100,10 @@ Commands use the configured permission level and target online players:
 /simpleplayerstorage tier set <player> <basic|iron|gold|diamond|netherite>
 /simpleplayerstorage capacity <player>
 /simpleplayerstorage clear <player> confirm
+/simpleplayerstorage integrity check [player]
+/simpleplayerstorage integrity repair <player> confirm
+/simpleplayerstorage backup create|list|inspect|restore ...
+/simpleplayerstorage export <player>
 /simpleplayerstorage reload
 ```
 
@@ -103,7 +117,7 @@ Exact Fabric `ItemVariant` identity includes the item and complete data componen
 
 Back up the entire world before changing mods or upgrading a production server. The storage database is part of world saved data and uses `dataVersion: 2`; malformed per-player records and entries are retained for recovery rather than crashing or silently deleting the whole database.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust model, [API.md](API.md) for server integrations, and [PHASE_2_IMPLEMENTATION_PLAN.md](PHASE_2_IMPLEMENTATION_PLAN.md) for the Phase 2 audit and migration plan.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [RECOVERY.md](RECOVERY.md), [MIGRATIONS.md](MIGRATIONS.md), [COMPATIBILITY.md](COMPATIBILITY.md), and [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Building and verification
 
