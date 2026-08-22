@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "simpleplayerstorage",
+  "version": "${version}",
+  "name": "SimplePlayerStorage",
+  "description": "A server management framework plugin.",
+  "authors": [],
+  "contact": {},
+  "license": "Apache-2.0",
+  "icon": "assets/simpleplayerstorage/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-datagen": [
+      "net.axther.simpleplayerstorage.client.SimpleplayerstorageDataGenerator"
+    ],
+    "client": [
+      "net.axther.simpleplayerstorage.client.SimpleplayerstorageClient"
+    ],
+    "main": [
+      "net.axther.simpleplayerstorage.Simpleplayerstorage"
+    ]
+  },
+  "mixins": [
+    "simpleplayerstorage.mixins.json",
+    {
+      "config": "simpleplayerstorage.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}"
+  }
+}
