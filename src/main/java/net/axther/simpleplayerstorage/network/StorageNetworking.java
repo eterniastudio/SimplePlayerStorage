@@ -28,6 +28,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(StorageActionRequest.TYPE, StorageActionRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(FavoriteToggleRequest.TYPE, FavoriteToggleRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(PickupModeRequest.TYPE, PickupModeRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ExactWithdrawalRequest.TYPE, ExactWithdrawalRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -86,6 +87,22 @@ public final class StorageNetworking {
                 }
             } else {
                 logRejected(player, "pickup-mode action for an invalid storage session");
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(ExactWithdrawalRequest.TYPE, (request, context) -> {
+            ServerPlayer player = context.player();
+            if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
+                if (!menu.performExactWithdrawal(
+                        player,
+                        request.pageIndex(),
+                        request.amount(),
+                        request.toInventory(),
+                        request.expectedRevision(),
+                        request.operationId())) {
+                    logRejected(player, "invalid, duplicate, stale, or inapplicable exact withdrawal");
+                }
+            } else {
+                logRejected(player, "exact withdrawal for an invalid storage session");
             }
         });
     }

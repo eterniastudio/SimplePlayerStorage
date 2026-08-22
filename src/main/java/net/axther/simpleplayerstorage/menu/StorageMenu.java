@@ -48,6 +48,8 @@ import net.axther.simpleplayerstorage.storage.StorageRejection;
 import net.axther.simpleplayerstorage.transaction.StorageEndpoint;
 import net.axther.simpleplayerstorage.transaction.StorageTransactionResult;
 import net.axther.simpleplayerstorage.transaction.StorageTransactionService;
+import net.axther.simpleplayerstorage.transaction.MultiStackExtractionResult;
+import net.axther.simpleplayerstorage.transaction.MultiStackExtractionService;
 import net.axther.simpleplayerstorage.automation.PickupMode;
 
 public final class StorageMenu extends AbstractCraftingMenu {
@@ -279,6 +281,81 @@ public final class StorageMenu extends AbstractCraftingMenu {
         return true;
     }
 
+    public boolean performExactWithdrawal(
+            ServerPlayer serverPlayer,
+            int pageIndex,
+            long amount,
+            boolean toInventory,
+            long expectedRevision,
+            long operationId) {
+        long maximumAction = Math.multiplyExact(
+                (long) ServerConfigManager.get().maximumBulkSelectionSize(), 64L);
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision
+                || amount <= 0
+                || amount > maximumAction) {
+            refreshPage();
+            return false;
+        }
+        Optional<StoredVariantKey> optionalKey = pageKey(pageIndex);
+        if (optionalKey.isEmpty()) {
+            refreshPage();
+            return false;
+        }
+        StoredVariantKey key = optionalKey.get();
+        long destinationAcceptance = toInventory
+                ? inventorySpaceAll(key.prototype())
+                : cursorSpace(key.prototype());
+        StorageEndpoint destination = toInventory ? StorageEndpoint.PLAYER_INVENTORY : StorageEndpoint.CURSOR;
+        MultiStackExtractionResult result = database.mutate(
+                serverPlayer.getUUID(),
+                data -> MultiStackExtractionService.extract(
+                        data, key, amount, destinationAcceptance, maximumAction, destination));
+        if (result.committed() == 0) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.destination_full");
+            refreshPage();
+            return false;
+        }
+        if (toInventory) {
+            for (ItemStack stack : result.stacks()) {
+                ItemStack remainder = stack.copy();
+                playerInventory.add(remainder);
+                if (!remainder.isEmpty()) {
+                    database.mutate(
+                            serverPlayer.getUUID(),
+                            data -> StorageTransactionService.insert(
+                                    data,
+                                    remainder,
+                                    remainder.getCount(),
+                                    capacity(),
+                                    StorageEndpoint.PLAYER_INVENTORY,
+                                    StorageEndpoint.STORAGE));
+                }
+            }
+            playerInventory.setChanged();
+        } else {
+            ItemStack extracted = result.stacks().getFirst();
+            ItemStack carried = getCarried();
+            if (carried.isEmpty()) {
+                setCarried(extracted);
+            } else {
+                carried.grow(extracted.getCount());
+                setCarried(carried);
+            }
+        }
+        serverPlayer.playSound(SoundEvents.BUNDLE_REMOVE_ONE, 0.6F, 1.0F);
+        refreshPage();
+        sendStatus(
+                serverPlayer,
+                true,
+                "message.simpleplayerstorage.exact_withdrawal",
+                result.committed(),
+                result.storageRemainder());
+        return true;
+    }
+
     private boolean depositCursor(ServerPlayer player, boolean oneOnly) {
         ItemStack carried = getCarried();
         if (carried.isEmpty()) {
@@ -389,6 +466,19 @@ public final class StorageMenu extends AbstractCraftingMenu {
             }
             if (space >= prototype.getMaxStackSize()) {
                 return prototype.getMaxStackSize();
+            }
+        }
+        return space;
+    }
+
+    private long inventorySpaceAll(ItemStack prototype) {
+        long space = 0;
+        for (int inventoryIndex = 0; inventoryIndex < 36; inventoryIndex++) {
+            ItemStack stack = playerInventory.getItem(inventoryIndex);
+            if (stack.isEmpty()) {
+                space += prototype.getMaxStackSize();
+            } else if (ItemStack.isSameItemSameComponents(stack, prototype)) {
+                space += Math.max(0, stack.getMaxStackSize() - stack.getCount());
             }
         }
         return space;

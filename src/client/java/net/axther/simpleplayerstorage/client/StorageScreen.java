@@ -17,6 +17,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.axther.simpleplayerstorage.menu.StorageMenu;
 import net.axther.simpleplayerstorage.network.FavoriteToggleRequest;
+import net.axther.simpleplayerstorage.network.ExactWithdrawalRequest;
 import net.axther.simpleplayerstorage.network.StorageAction;
 import net.axther.simpleplayerstorage.network.StorageActionRequest;
 import net.axther.simpleplayerstorage.network.StorageQueryRequest;
@@ -39,6 +40,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private Button directionButton;
     private Button applyButton;
     private final List<Button> optionButtons = new ArrayList<>();
+    private final List<Button> exactButtons = new ArrayList<>();
     private final java.util.Map<net.axther.simpleplayerstorage.storage.StoredVariantKey, ItemStack> prototypes =
             new java.util.HashMap<>();
     private StorageSortMode sortMode = ClientConfigManager.get().sortMode();
@@ -52,6 +54,11 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private boolean optionsOpen;
     private boolean draggingScrollbar;
     private long nextOperationId = 1;
+    private EditBox exactAmountBox;
+    private int exactPageIndex = -1;
+    private long exactAvailable;
+    private boolean exactToInventory = true;
+    private Button exactDestinationButton;
 
     public StorageScreen(StorageMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, 304, 238);
@@ -112,6 +119,7 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         addControlButton(8, 122, "⚙", "screen.simpleplayerstorage.options", input -> toggleOptions());
 
         createOptionButtons();
+        createExactWithdrawalWidgets();
 
         Button deposit = Button.builder(Component.translatable("screen.simpleplayerstorage.deposit_inventory"), input -> {
                     sendMenuAction(
@@ -139,6 +147,109 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         updateSortTooltip();
         updateUpgradeState();
         queryDebounceTicks = 1;
+    }
+
+    private void createExactWithdrawalWidgets() {
+        exactAmountBox = new EditBox(
+                font,
+                leftPos + GRID_X + 8,
+                topPos + GRID_Y + 22,
+                70,
+                18,
+                Component.translatable("screen.simpleplayerstorage.exact_amount"));
+        exactAmountBox.setMaxLength(19);
+        exactAmountBox.visible = false;
+        addRenderableWidget(exactAmountBox);
+
+        addExactButton(82, 22, 24, "1", () -> setExactAmount(1));
+        addExactButton(108, 22, 28, "16", () -> setExactAmount(16));
+        addExactButton(138, 22, 28, "32", () -> setExactAmount(32));
+        addExactButton(168, 22, 28, "64", () -> setExactAmount(64));
+        addExactButton(198, 22, 18, "−", () -> adjustExactAmount(-1));
+        addExactButton(218, 22, 18, "+", () -> adjustExactAmount(1));
+        addExactButton(8, 44, 70, "Max stack", this::setExactMaxStack);
+        addExactButton(80, 44, 56, "All", () -> setExactAmount(exactAvailable));
+        exactDestinationButton = addExactButton(138, 44, 98, "", () -> {
+            exactToInventory = !exactToInventory;
+            updateExactDestinationLabel();
+        });
+        addExactButton(38, 67, 76, "Withdraw", this::submitExactWithdrawal);
+        addExactButton(118, 67, 60, "Cancel", this::closeExactWithdrawal);
+    }
+
+    private Button addExactButton(int x, int y, int width, String label, Runnable action) {
+        Button button = Button.builder(Component.literal(label), ignored -> action.run())
+                .bounds(leftPos + GRID_X + x, topPos + GRID_Y + y, width, 18)
+                .build();
+        button.visible = false;
+        exactButtons.add(addRenderableWidget(button));
+        return button;
+    }
+
+    private void openExactWithdrawal(int pageIndex) {
+        StoragePageEntry entry = menu.page().entries().get(pageIndex);
+        exactPageIndex = pageIndex;
+        exactAvailable = entry.quantity();
+        exactToInventory = true;
+        setExactAmount(Math.min(entry.quantity(), entry.key().prototype().getMaxStackSize()));
+        exactAmountBox.visible = true;
+        exactButtons.forEach(button -> button.visible = true);
+        updateExactDestinationLabel();
+        exactAmountBox.setFocused(true);
+        setFocused(exactAmountBox);
+    }
+
+    private void closeExactWithdrawal() {
+        exactPageIndex = -1;
+        exactAvailable = 0;
+        exactAmountBox.visible = false;
+        exactButtons.forEach(button -> button.visible = false);
+        exactAmountBox.setFocused(false);
+        setFocused(null);
+    }
+
+    private void setExactMaxStack() {
+        if (exactPageIndex >= 0 && exactPageIndex < menu.page().entries().size()) {
+            setExactAmount(menu.page().entries().get(exactPageIndex).key().prototype().getMaxStackSize());
+        }
+    }
+
+    private void setExactAmount(long amount) {
+        exactAmountBox.setValue(Long.toString(Math.max(1, Math.min(amount, exactAvailable))));
+    }
+
+    private void adjustExactAmount(long delta) {
+        try {
+            setExactAmount(Math.addExact(Long.parseLong(exactAmountBox.getValue()), delta));
+        } catch (ArithmeticException | NumberFormatException ignored) {
+            setExactAmount(1);
+        }
+    }
+
+    private void updateExactDestinationLabel() {
+        exactDestinationButton.setMessage(Component.translatable(exactToInventory
+                ? "screen.simpleplayerstorage.destination_inventory"
+                : "screen.simpleplayerstorage.destination_cursor"));
+    }
+
+    private void submitExactWithdrawal() {
+        try {
+            long amount = Long.parseLong(exactAmountBox.getValue());
+            if (amount <= 0 || amount > exactAvailable || !ClientPlayNetworking.canSend(ExactWithdrawalRequest.TYPE)) {
+                return;
+            }
+            ClientPlayNetworking.send(new ExactWithdrawalRequest(
+                    menu.containerId,
+                    menu.sessionNonce(),
+                    menu.page().revision(),
+                    nextOperationId(),
+                    exactPageIndex,
+                    amount,
+                    exactToInventory));
+            closeExactWithdrawal();
+        } catch (NumberFormatException ignored) {
+            exactAmountBox.setValue("");
+        }
     }
 
     private void createOptionButtons() {
@@ -344,10 +455,24 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                     topPos + GRID_Y + 76,
                     0xEE2B2B2F);
         }
+        if (exactPageIndex >= 0) {
+            graphics.fill(
+                    leftPos + GRID_X,
+                    topPos + GRID_Y,
+                    leftPos + GRID_X + COLUMNS * CELL,
+                    topPos + GRID_Y + 90,
+                    0xF02B2B2F);
+            graphics.centeredText(
+                    font,
+                    Component.translatable("screen.simpleplayerstorage.exact_withdrawal", exactAvailable),
+                    leftPos + GRID_X + COLUMNS * CELL / 2,
+                    topPos + GRID_Y + 7,
+                    0xFFFFFFFF);
+        }
     }
 
     private void extractVirtualGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        if (optionsOpen) {
+        if (optionsOpen || exactPageIndex >= 0) {
             return;
         }
         List<StoragePageEntry> entries = menu.page().entries();
@@ -452,6 +577,9 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (exactPageIndex >= 0) {
+            return super.mouseClicked(event, doubleClick);
+        }
         if (optionsOpen) {
             return super.mouseClicked(event, doubleClick);
         }
@@ -468,6 +596,10 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             return true;
         }
         if (index >= 0 && index < menu.page().entries().size()) {
+            if (event.button() == 1 && event.hasShiftDown()) {
+                openExactWithdrawal(index);
+                return true;
+            }
             if (event.button() == 2) {
                 ClientPlayNetworking.send(new FavoriteToggleRequest(
                         menu.containerId,
@@ -599,6 +731,10 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (exactPageIndex >= 0 && event.isEscape()) {
+            closeExactWithdrawal();
+            return true;
+        }
         if (event.isEscape() && searchBox != null && searchBox.isFocused()) {
             searchBox.setFocused(false);
             setFocused(null);

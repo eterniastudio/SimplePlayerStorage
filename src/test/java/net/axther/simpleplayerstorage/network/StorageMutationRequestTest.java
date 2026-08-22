@@ -26,4 +26,13 @@ class StorageMutationRequestTest {
         assertEquals(39L, request.operationId());
         assertEquals(2, request.modeOrdinal());
     }
+
+    @Test
+    void exactWithdrawalRequestCarriesBoundedServerValidatedAmount() {
+        ExactWithdrawalRequest request = new ExactWithdrawalRequest(4, 9L, 12L, 40L, 3, 130L, true);
+
+        assertEquals(130L, request.amount());
+        assertEquals(3, request.pageIndex());
+        assertEquals(true, request.toInventory());
+    }
 }

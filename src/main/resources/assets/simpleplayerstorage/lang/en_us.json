@@ -89,5 +89,9 @@
   "pickup_mode.simpleplayerstorage.existing_variants_only": "Existing variants only",
   "pickup_mode.simpleplayerstorage.rule_matched_items": "Rule-matched items",
   "pickup_mode.simpleplayerstorage.all_eligible_items": "All eligible items",
-  "message.simpleplayerstorage.pickup_mode": "Auto-pickup mode: %s"
+  "message.simpleplayerstorage.pickup_mode": "Auto-pickup mode: %s",
+  "screen.simpleplayerstorage.exact_amount": "Amount",
+  "screen.simpleplayerstorage.exact_withdrawal": "Withdraw exact amount (stored: %s)",
+  "screen.simpleplayerstorage.destination_inventory": "To inventory",
+  "screen.simpleplayerstorage.destination_cursor": "To cursor"
 }
