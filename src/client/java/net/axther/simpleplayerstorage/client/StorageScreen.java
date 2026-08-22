@@ -1,7 +1,9 @@
 package net.axther.simpleplayerstorage.client;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -18,6 +20,7 @@ import net.minecraft.world.inventory.Slot;
 import net.axther.simpleplayerstorage.menu.StorageMenu;
 import net.axther.simpleplayerstorage.network.FavoriteToggleRequest;
 import net.axther.simpleplayerstorage.network.ExactWithdrawalRequest;
+import net.axther.simpleplayerstorage.network.BulkWithdrawalRequest;
 import net.axther.simpleplayerstorage.network.StorageAction;
 import net.axther.simpleplayerstorage.network.StorageActionRequest;
 import net.axther.simpleplayerstorage.network.StorageQueryRequest;
@@ -59,6 +62,9 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
     private long exactAvailable;
     private boolean exactToInventory = true;
     private Button exactDestinationButton;
+    private final Set<Integer> selectedPageIndices = new LinkedHashSet<>();
+    private Button withdrawSelectedButton;
+    private Button clearSelectionButton;
 
     public StorageScreen(StorageMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, 304, 238);
@@ -132,6 +138,20 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
                 .build();
         deposit.setTooltip(Tooltip.create(Component.translatable("tooltip.simpleplayerstorage.deposit_inventory")));
         addRenderableWidget(deposit);
+
+        withdrawSelectedButton = Button.builder(Component.empty(), input -> withdrawSelected())
+                .bounds(leftPos + 28, topPos + 211, 62, 18)
+                .build();
+        addRenderableWidget(withdrawSelectedButton);
+        clearSelectionButton = Button.builder(Component.literal("×"), input -> {
+                    selectedPageIndices.clear();
+                    updateSelectionButtons();
+                })
+                .bounds(leftPos + 92, topPos + 211, 18, 18)
+                .build();
+        clearSelectionButton.setTooltip(Tooltip.create(Component.translatable("screen.simpleplayerstorage.clear_selection")));
+        addRenderableWidget(clearSelectionButton);
+        updateSelectionButtons();
 
         addRenderableWidget(Button.builder(Component.translatable("screen.simpleplayerstorage.clear_crafting"), input -> {
                     sendMenuAction(StorageAction.CLEAR_CRAFTING, -1);
@@ -250,6 +270,30 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
         } catch (NumberFormatException ignored) {
             exactAmountBox.setValue("");
         }
+    }
+
+    private void withdrawSelected() {
+        if (selectedPageIndices.isEmpty() || !ClientPlayNetworking.canSend(BulkWithdrawalRequest.TYPE)) {
+            return;
+        }
+        ClientPlayNetworking.send(new BulkWithdrawalRequest(
+                menu.containerId,
+                menu.sessionNonce(),
+                menu.page().revision(),
+                nextOperationId(),
+                List.copyOf(selectedPageIndices)));
+        selectedPageIndices.clear();
+        updateSelectionButtons();
+    }
+
+    private void updateSelectionButtons() {
+        if (withdrawSelectedButton == null || clearSelectionButton == null) {
+            return;
+        }
+        int count = selectedPageIndices.size();
+        withdrawSelectedButton.setMessage(Component.translatable("screen.simpleplayerstorage.withdraw_selected", count));
+        withdrawSelectedButton.active = count > 0;
+        clearSelectionButton.active = count > 0;
     }
 
     private void createOptionButtons() {
@@ -485,6 +529,9 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             if (entry.favorite()) {
                 graphics.outline(x, y, 18, 18, 0xFFFFD84D);
             }
+            if (selectedPageIndices.contains(index)) {
+                graphics.outline(x + 1, y + 1, 16, 16, 0xFF55AAFF);
+            }
             if (hovered) {
                 graphics.fill(x + 1, y + 1, x + 17, y + 17, 0x55FFFFFF);
             }
@@ -596,6 +643,13 @@ public final class StorageScreen extends AbstractContainerScreen<StorageMenu> {
             return true;
         }
         if (index >= 0 && index < menu.page().entries().size()) {
+            if (event.button() == 0 && event.hasControlDownWithQuirk()) {
+                if (!selectedPageIndices.add(index)) {
+                    selectedPageIndices.remove(index);
+                }
+                updateSelectionButtons();
+                return true;
+            }
             if (event.button() == 1 && event.hasShiftDown()) {
                 openExactWithdrawal(index);
                 return true;

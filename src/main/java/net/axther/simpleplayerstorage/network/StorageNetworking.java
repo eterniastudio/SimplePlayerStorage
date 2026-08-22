@@ -29,6 +29,7 @@ public final class StorageNetworking {
         PayloadTypeRegistry.serverboundPlay().register(FavoriteToggleRequest.TYPE, FavoriteToggleRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(PickupModeRequest.TYPE, PickupModeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ExactWithdrawalRequest.TYPE, ExactWithdrawalRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(BulkWithdrawalRequest.TYPE, BulkWithdrawalRequest.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StoragePageResponse.TYPE, StoragePageResponse.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(StorageStatusResponse.TYPE, StorageStatusResponse.CODEC);
 
@@ -103,6 +104,17 @@ public final class StorageNetworking {
                 }
             } else {
                 logRejected(player, "exact withdrawal for an invalid storage session");
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(BulkWithdrawalRequest.TYPE, (request, context) -> {
+            ServerPlayer player = context.player();
+            if (validatedMenu(player, request.containerId(), request.sessionNonce()) instanceof StorageMenu menu) {
+                if (!menu.performBulkWithdrawal(
+                        player, request.pageIndices(), request.expectedRevision(), request.operationId())) {
+                    logRejected(player, "invalid, duplicate, stale, or inapplicable bulk withdrawal");
+                }
+            } else {
+                logRejected(player, "bulk withdrawal for an invalid storage session");
             }
         });
     }

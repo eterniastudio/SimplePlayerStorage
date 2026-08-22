@@ -35,4 +35,12 @@ class StorageMutationRequestTest {
         assertEquals(3, request.pageIndex());
         assertEquals(true, request.toInventory());
     }
+
+    @Test
+    void bulkWithdrawalCarriesSelectedPageIndices() {
+        BulkWithdrawalRequest request = new BulkWithdrawalRequest(4, 9L, 12L, 41L, java.util.List.of(2, 5, 7));
+
+        assertEquals(java.util.List.of(2, 5, 7), request.pageIndices());
+        assertEquals(41L, request.operationId());
+    }
 }

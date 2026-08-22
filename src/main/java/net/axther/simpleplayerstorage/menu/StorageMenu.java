@@ -50,6 +50,7 @@ import net.axther.simpleplayerstorage.transaction.StorageTransactionResult;
 import net.axther.simpleplayerstorage.transaction.StorageTransactionService;
 import net.axther.simpleplayerstorage.transaction.MultiStackExtractionResult;
 import net.axther.simpleplayerstorage.transaction.MultiStackExtractionService;
+import net.axther.simpleplayerstorage.transaction.BulkSelectionValidator;
 import net.axther.simpleplayerstorage.automation.PickupMode;
 
 public final class StorageMenu extends AbstractCraftingMenu {
@@ -353,6 +354,74 @@ public final class StorageMenu extends AbstractCraftingMenu {
                 "message.simpleplayerstorage.exact_withdrawal",
                 result.committed(),
                 result.storageRemainder());
+        return true;
+    }
+
+    public boolean performBulkWithdrawal(
+            ServerPlayer serverPlayer,
+            List<Integer> requestedIndices,
+            long expectedRevision,
+            long operationId) {
+        int maximumSelection = ServerConfigManager.get().maximumBulkSelectionSize();
+        if (!acceptOperation(operationId)
+                || serverStorage == null
+                || database == null
+                || serverStorage.revision() != expectedRevision) {
+            refreshPage();
+            return false;
+        }
+        final List<Integer> indices;
+        try {
+            indices = BulkSelectionValidator.validate(requestedIndices, maximumSelection, page.entries().size());
+        } catch (IllegalArgumentException invalidSelection) {
+            refreshPage();
+            return false;
+        }
+
+        long remainingActionLimit = Math.multiplyExact((long) maximumSelection, 64L);
+        long moved = 0;
+        for (int index : indices) {
+            if (remainingActionLimit <= 0) {
+                break;
+            }
+            StoredVariantKey key = page.entries().get(index).key();
+            long requested = Math.min(serverStorage.quantityOf(key), remainingActionLimit);
+            long acceptance = inventorySpaceAll(key.prototype());
+            MultiStackExtractionResult result = database.mutate(
+                    serverPlayer.getUUID(),
+                    data -> MultiStackExtractionService.extract(
+                            data,
+                            key,
+                            requested,
+                            acceptance,
+                            requested,
+                            StorageEndpoint.PLAYER_INVENTORY));
+            for (ItemStack stack : result.stacks()) {
+                ItemStack remainder = stack.copy();
+                playerInventory.add(remainder);
+                if (!remainder.isEmpty()) {
+                    database.mutate(
+                            serverPlayer.getUUID(),
+                            data -> StorageTransactionService.insert(
+                                    data,
+                                    remainder,
+                                    remainder.getCount(),
+                                    capacity(),
+                                    StorageEndpoint.PLAYER_INVENTORY,
+                                    StorageEndpoint.STORAGE));
+                }
+            }
+            moved += result.committed();
+            remainingActionLimit -= result.committed();
+        }
+        playerInventory.setChanged();
+        refreshPage();
+        if (moved == 0) {
+            sendStatus(serverPlayer, false, "message.simpleplayerstorage.destination_full");
+            return false;
+        }
+        serverPlayer.playSound(SoundEvents.BUNDLE_REMOVE_ONE, 0.6F, 1.0F);
+        sendStatus(serverPlayer, true, "message.simpleplayerstorage.bulk_withdrawal", moved, indices.size());
         return true;
     }
 

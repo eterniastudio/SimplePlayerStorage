@@ -93,5 +93,8 @@
   "screen.simpleplayerstorage.exact_amount": "Amount",
   "screen.simpleplayerstorage.exact_withdrawal": "Withdraw exact amount (stored: %s)",
   "screen.simpleplayerstorage.destination_inventory": "To inventory",
-  "screen.simpleplayerstorage.destination_cursor": "To cursor"
+  "screen.simpleplayerstorage.destination_cursor": "To cursor",
+  "message.simpleplayerstorage.bulk_withdrawal": "Withdrew %s items from %s selected variants.",
+  "screen.simpleplayerstorage.withdraw_selected": "Take (%s)",
+  "screen.simpleplayerstorage.clear_selection": "Clear selection"
 }
