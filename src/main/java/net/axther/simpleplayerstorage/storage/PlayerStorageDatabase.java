@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.Set;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.axther.simpleplayerstorage.api.internal.StorageApiChangeDispatcher;
@@ -190,6 +191,10 @@ public final class PlayerStorageDatabase extends SavedData {
 
     public int playerCount() {
         return players.size();
+    }
+
+    public Set<UUID> playerIds() {
+        return Set.copyOf(players.keySet());
     }
 
     public int malformedRecordCount() {
